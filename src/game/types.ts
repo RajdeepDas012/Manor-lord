@@ -16,6 +16,7 @@ export type JobId =
   | 'Unassigned'
   | 'Builder'
   | 'Farmer'
+  | 'Fisher'
   | 'Woodcutter'
   | 'Miner'
   | 'Baker'
@@ -31,8 +32,10 @@ export type JobId =
 
 export type BuildingType =
   | 'manor'
+  | 'townhall'
   | 'cottage'
   | 'farm'
+  | 'fishing_hut'
   | 'timber_mill'
   | 'quarry'
   | 'bakery'
@@ -53,6 +56,7 @@ export type BuildingType =
 export type CommodityId =
   | 'grain'
   | 'bread'
+  | 'fish'
   | 'timber'
   | 'stone'
   | 'iron'
@@ -60,6 +64,27 @@ export type CommodityId =
   | 'cloth'
   | 'ale'
   | 'herbs';
+
+export type FarmStage = 'plowing' | 'seeding' | 'growing' | 'ripening' | 'harvesting' | 'fallow';
+
+export interface NpcTradeOffer {
+  id: string;
+  commodity: CommodityId;
+  mode: 'buy' | 'sell'; // from the Lord's perspective: 'buy' = Lord buys from NPC, 'sell' = Lord sells to NPC
+  unitPrice: number;
+  maxQty: number;
+  remainingQty: number;
+  note: string;
+}
+
+export interface TravellingMerchant {
+  active: boolean;
+  name: string;
+  origin: string;
+  daysLeft: number;
+  quote: string;
+  offers: NpcTradeOffer[];
+}
 
 export type PersonalityTrait =
   | 'Industrious'
@@ -239,6 +264,8 @@ export interface Building {
   workerSlots: number;
   jobProvided?: JobId;
   cropGrowth?: number; // 0-1 for farms
+  farmStage?: FarmStage;
+  farmCycleTimer?: number;
 }
 
 export interface BuildPlot {
@@ -431,6 +458,7 @@ export interface WorldState {
   craftedTools?: number;
   recruits?: RecruitCandidate[];
   recruitRefreshCost?: number;
+  travellingMerchant?: TravellingMerchant;
 }
 
 export interface JobDef {

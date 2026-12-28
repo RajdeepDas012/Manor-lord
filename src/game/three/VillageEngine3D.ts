@@ -6,6 +6,7 @@ import { soundEngine } from '../audio';
 import { Season, WorldState } from '../types';
 import {
   buildBuildingMesh,
+  buildCaravanWagon,
   BuildingRig,
   buildRaiderRig,
   buildVillagerRig,
@@ -114,6 +115,7 @@ export class VillageEngine3D {
   private debrisChips: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; rx: number; rz: number; age: number; maxAge: number }[] = [];
   private chipGeo = new THREE.BoxGeometry(0.18, 0.08, 0.14);
   private chipMat = new THREE.MeshStandardMaterial({ color: 0xc99c62, roughness: 0.9 });
+  private caravanGroup!: THREE.Group;
 
   // Camera smooth focus transition
   private cameraGoalTarget: THREE.Vector3 | null = null;
@@ -214,6 +216,15 @@ export class VillageEngine3D {
     this.scene.add(this.gravesGroup);
     this.scene.add(this.smokeGroup);
     this.scene.add(this.debrisGroup);
+
+    // Travelling Merchant covered caravan wagon parked beside the square road
+    this.caravanGroup = buildCaravanWagon(this.mats);
+    const cvx = 1.6;
+    const cvz = 4.6;
+    this.caravanGroup.position.set(cvx, groundHeightAt(cvx, cvz), cvz);
+    this.caravanGroup.rotation.y = -0.18;
+    this.caravanGroup.visible = Boolean(this.worldRef.current.travellingMerchant?.active);
+    this.scene.add(this.caravanGroup);
 
     // Sync initial entities
     this.syncWorldEntities(this.worldRef.current, 0.016);
@@ -815,7 +826,29 @@ export class VillageEngine3D {
       const isSnow = st.season === 'Winter';
       for (const sm of rig.roofSnowMeshes) sm.visible = isSnow;
 
-      // Dynamic manor/guildhall/barracks banner flutter
+      // Visible Level 2 / Level 3 building upgrades
+      if (rig.levelDecor) {
+        rig.levelDecor.lv2.visible = b.built && b.level >= 2;
+        rig.levelDecor.lv3.visible = b.built && b.level >= 3;
+      }
+
+      // Main Townhall rotating clock hands synced to world hour
+      if (rig.clockHands) {
+        const hourAngle = -((st.hour % 12) / 12) * Math.PI * 2;
+        const minuteAngle = -((st.hour % 1) * Math.PI * 2);
+        rig.clockHands.hour.rotation.z = hourAngle;
+        rig.clockHands.minute.rotation.z = minuteAngle;
+      }
+
+      // Fishing Hut moored rowboat bobbing right on WATER_LEVEL
+      if (rig.boat) {
+        const localWaterY = WATER_LEVEL - rig.group.position.y;
+        rig.boat.position.y = localWaterY + 0.08 + Math.sin(this.elapsed * 1.9 + b.x) * 0.06;
+        rig.boat.rotation.z = Math.sin(this.elapsed * 1.3 + b.y) * 0.04;
+        rig.boat.rotation.x = Math.cos(this.elapsed * 1.1 + b.x) * 0.03;
+      }
+
+      // Dynamic manor/townhall/guildhall/barracks banner flutter
       if (rig.banner) {
         rig.banner.rotation.y = Math.sin(this.elapsed * 3.1 + b.x) * 0.22;
       }
@@ -863,8 +896,33 @@ export class VillageEngine3D {
         (rig.brazierFlame.material as THREE.MeshBasicMaterial).color.setHex(st.raiders.length > 0 ? 0xff4030 : 0xff9f38);
       }
 
-      // Dynamic farm wheat growth
-      if (rig.cropRows && rig.cropMat) {
+      // Noticeable multi-stage 3D farm lifecycle visuals
+      if (rig.farmVisuals) {
+        const fv = rig.farmVisuals;
+        const stage = isSnow ? 'fallow' : b.farmStage ?? 'growing';
+        fv.furrows.visible = true;
+        fv.plow.visible = stage === 'plowing';
+        fv.sprouts.visible = stage === 'seeding';
+        fv.wheatGreen.visible = stage === 'growing';
+        fv.wheatGold.visible = stage === 'ripening';
+        fv.sheaves.visible = stage === 'harvesting';
+        if (fv.plow.visible) {
+          fv.plow.position.x = Math.sin(this.elapsed * 0.65 + b.x) * 2.5;
+          fv.plow.rotation.y = Math.cos(this.elapsed * 0.65 + b.x) >= 0 ? Math.PI : 0;
+        }
+        if (fv.sprouts.visible) {
+          const g = Math.max(0.35, Math.min(1.25, ((b.cropGrowth ?? 0.25) - 0.15) * 4));
+          fv.sprouts.scale.y = g;
+        }
+        if (fv.wheatGreen.visible) {
+          fv.wheatGreen.rotation.z = Math.sin(this.elapsed * 1.9 + b.x) * 0.03;
+          const g = Math.max(0.55, Math.min(1.15, (b.cropGrowth ?? 0.5) * 1.6));
+          fv.wheatGreen.scale.y = g;
+        }
+        if (fv.wheatGold.visible) {
+          fv.wheatGold.rotation.z = Math.sin(this.elapsed * 2.2 + b.y) * 0.04;
+        }
+      } else if (rig.cropRows && rig.cropMat) {
         const g = b.cropGrowth ?? 0.4;
         for (const row of rig.cropRows) {
           row.scale.y = 0.22 + g * 1.15;
@@ -876,7 +934,7 @@ export class VillageEngine3D {
       // Chimney smoke puffs
       if (
         b.built &&
-        (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor' || b.type === 'guildhall') &&
+        (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor' || b.type === 'townhall' || b.type === 'guildhall' || b.type === 'fishing_hut') &&
         Math.random() < dt * 1.4 &&
         this.smokePuffs.length < 38
       ) {
@@ -885,6 +943,11 @@ export class VillageEngine3D {
         this.smokeGroup.add(m);
         this.smokePuffs.push({ mesh: m, vx: 0.45 + Math.random() * 0.3, vy: 1.4 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.2, age: 0, maxAge: 2.8 });
       }
+    }
+
+    // Travelling merchant wagon visibility
+    if (this.caravanGroup) {
+      this.caravanGroup.visible = Boolean(st.travellingMerchant?.active);
     }
 
     // 3. Build plots markers
@@ -952,9 +1015,13 @@ export class VillageEngine3D {
         rig.leftLeg.rotation.x *= 0.85;
         rig.rightLeg.rotation.x *= 0.85;
         rig.leftArm.rotation.x *= 0.85;
-        const isWorking = /Building|Forging|Chopping|Working/.test(v.activity);
+        const isWorking = /Building|Forging|Chopping|Working|Plowing|Seeding|Harvesting|Fishing/.test(v.activity);
         if (isWorking && st.screen === 'PLAYING' && v.job === 'Builder') {
           rig.rightArm.rotation.x = -0.85 + Math.sin(this.elapsed * 9 + v.x) * 0.75;
+        } else if (isWorking && st.screen === 'PLAYING' && v.job === 'Fisher') {
+          rig.rightArm.rotation.x = -0.35 + Math.sin(this.elapsed * 2.2 + v.x) * 0.14;
+        } else if (isWorking && st.screen === 'PLAYING' && v.job === 'Farmer') {
+          rig.rightArm.rotation.x = -0.55 + Math.sin(this.elapsed * 4.5 + v.x) * 0.35;
         } else {
           rig.rightArm.rotation.x *= 0.85;
         }

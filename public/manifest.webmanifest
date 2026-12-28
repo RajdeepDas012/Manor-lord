@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Aldervale Manor",
+  "short_name": "Aldervale",
+  "description": "A realistic 3D medieval village lord and dynasty simulator featuring aging villagers, daily needs, farming cycles, trading, banking, weather, and intelligent AI townsfolk.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#191410",
+  "theme_color": "#191410",
+  "icons": [
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Brain, Gift, HeartPulse, Send, Sparkles, X } from 'lucide-react';
+import { Brain, Gift, HeartPulse, Send, Sparkles, Store, X } from 'lucide-react';
 import { ASSIGNABLE_JOBS, JOB_DEFS, TALENT_DEFS } from '../game/data';
-import { getMentalState } from '../game/simulation';
-import { JobId, Villager, WorldState } from '../game/types';
+import { getMentalState, getVillagerTradeOffers } from '../game/simulation';
+import { CommodityId, JobId, Villager, WorldState } from '../game/types';
 
 interface VillagerInspectorProps {
   state: WorldState;
@@ -11,6 +11,7 @@ interface VillagerInspectorProps {
   onAssignJob: (villagerId: string, job: JobId) => void;
   onTreat: (villagerId: string) => void;
   onGift: (villagerId: string) => void;
+  onTradeWithVillager: (villagerId: string, commodity: CommodityId, mode: 'buy' | 'sell', unitPrice: number, qty: number) => void;
   onDialogueUpdate: (
     villagerId: string,
     payload: {
@@ -54,6 +55,7 @@ export function VillagerInspector({
   onAssignJob,
   onTreat,
   onGift,
+  onTradeWithVillager,
   onDialogueUpdate,
 }: VillagerInspectorProps) {
   const [message, setMessage] = useState('');
@@ -63,6 +65,7 @@ export function VillagerInspector({
   const spouse = villager.spouseId ? state.villagers.find((v) => v.id === villager.spouseId) : undefined;
   const father = villager.fatherId ? state.villagers.find((v) => v.id === villager.fatherId) : undefined;
   const mother = villager.motherId ? state.villagers.find((v) => v.id === villager.motherId) : undefined;
+  const tradeOffers = getVillagerTradeOffers(state, villager);
 
   async function handleSend(presetText?: string) {
     const trimmed = (presetText ?? message).trim();
@@ -302,6 +305,52 @@ export function VillagerInspector({
             <span>Gift 15c</span>
           </button>
         </div>
+
+        {/* Direct Trade with Villager */}
+        {tradeOffers.length > 0 && (
+          <div className="pt-2 border-t border-[#3a2f23] space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center gap-1.5 text-[#e9d8b8] font-semibold">
+                <Store className="w-3.5 h-3.5 text-[#d4a24c]" />
+                <span>Trade Wares</span>
+              </div>
+              <span className="text-[#a5947a] tabular-nums">Purse: {Math.round(villager.wealth)}c</span>
+            </div>
+            <div className="space-y-1.5">
+              {tradeOffers.map((offer) => {
+                const com = state.commodities[offer.commodity];
+                const qty = 4;
+                const cost = offer.unitPrice * qty;
+                const canDo = offer.mode === 'buy' ? state.treasury >= cost : com.stock >= qty;
+                return (
+                  <div
+                    key={offer.id}
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 bg-[#262019] border border-[#3e3226] rounded-sm text-[11px] tabular-nums"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[#f1e4c9] truncate">
+                        {offer.mode === 'buy' ? 'Buy' : 'Sell'} {com.label} · {offer.unitPrice}c/ea
+                      </div>
+                      <div className="text-[10px] text-[#9f8f76] truncate">{offer.note}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canDo}
+                      onClick={() => onTradeWithVillager(villager.id, offer.commodity, offer.mode, offer.unitPrice, qty)}
+                      className={`px-2 py-1 text-[10.5px] rounded-sm shrink-0 cursor-pointer disabled:opacity-40 ${
+                        offer.mode === 'buy'
+                          ? 'bg-[#362b1c] hover:bg-[#463825] border border-[#7c6137] text-[#f5dfb1]'
+                          : 'bg-[#283326] hover:bg-[#334031] border border-[#52694f] text-[#d5ead0]'
+                      }`}
+                    >
+                      {offer.mode === 'buy' ? `Buy ${qty} (${cost}c)` : `Sell ${qty} (+${cost}c)`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* NPC Mind & Rolling Memory */}
         {villager.brain && (

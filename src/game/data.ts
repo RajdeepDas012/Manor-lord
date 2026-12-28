@@ -49,7 +49,8 @@ export const JOB_DEFS: Record<JobId, JobDef> = {
   Unassigned: { id: 'Unassigned', label: 'Laborer', baseWage: 2, summary: 'Odd jobs, hauling & assisting builds', combat: false },
   Builder: { id: 'Builder', label: 'Builder', baseWage: 6, buildingType: 'builder_yard', summary: 'Constructs & upgrades town buildings fast', combat: false },
   Child: { id: 'Child', label: 'Child', baseWage: 0, summary: 'Grows into a youth at age 12', combat: false },
-  Farmer: { id: 'Farmer', label: 'Farmer', baseWage: 4, buildingType: 'farm', summary: 'Grows grain based on weather & soil', combat: false },
+  Farmer: { id: 'Farmer', label: 'Farmer', baseWage: 4, buildingType: 'farm', summary: 'Plows, seeds, tends & harvests grain', combat: false },
+  Fisher: { id: 'Fisher', label: 'Fisherman', baseWage: 4, buildingType: 'fishing_hut', summary: 'Catches fresh fish from the creek', combat: false },
   Woodcutter: { id: 'Woodcutter', label: 'Woodcutter', baseWage: 4, buildingType: 'timber_mill', summary: 'Fells timber for building & winter fuel', combat: false },
   Miner: { id: 'Miner', label: 'Stone Mason', baseWage: 5, buildingType: 'quarry', summary: 'Extracts stone and iron ore', combat: false },
   Baker: { id: 'Baker', label: 'Baker', baseWage: 5, buildingType: 'bakery', summary: 'Bakes grain into nutritious bread', combat: false },
@@ -67,6 +68,7 @@ export const ASSIGNABLE_JOBS: JobId[] = [
   'Unassigned',
   'Builder',
   'Farmer',
+  'Fisher',
   'Woodcutter',
   'Miner',
   'Baker',
@@ -82,6 +84,7 @@ export const ASSIGNABLE_JOBS: JobId[] = [
 export const COMMODITY_META: Record<CommodityId, { label: string; basePrice: number; startStock: number }> = {
   grain: { label: 'Grain', basePrice: 3, startStock: 90 },
   bread: { label: 'Bread', basePrice: 6, startStock: 65 },
+  fish: { label: 'Fish', basePrice: 5, startStock: 22 },
   timber: { label: 'Timber', basePrice: 4, startStock: 75 },
   stone: { label: 'Stone', basePrice: 6, startStock: 40 },
   iron: { label: 'Iron', basePrice: 11, startStock: 18 },
@@ -97,6 +100,11 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
     capacity: 6, workerSlots: 0, width: 132, height: 88, preferredZone: 'hill',
     summary: 'Seat of the ruling dynasty and treasury vault.', buildable: false,
   },
+  townhall: {
+    type: 'townhall', label: 'Main Townhall', costGold: 150, costTimber: 28, costStone: 36, upkeep: 5,
+    capacity: 2, workerSlots: 2, jobProvided: 'Scholar', width: 118, height: 88, preferredZone: 'village',
+    summary: 'Civic heart of the town with clock tower; boosts taxes, prestige & loyalty.', buildable: true,
+  },
   cottage: {
     type: 'cottage', label: 'Cottage', costGold: 32, costTimber: 14, costStone: 4, upkeep: 1,
     capacity: 4, workerSlots: 0, width: 64, height: 52, preferredZone: 'village',
@@ -105,7 +113,12 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
   farm: {
     type: 'farm', label: 'Wheat Farm', costGold: 28, costTimber: 10, costStone: 2, upkeep: 1,
     capacity: 0, workerSlots: 2, jobProvided: 'Farmer', width: 112, height: 76, preferredZone: 'farmland',
-    summary: 'Produces seasonal grain affected by weather.', buildable: true,
+    summary: 'Cycles plowing, seeding, growing, ripening & harvesting wheat.', buildable: true,
+  },
+  fishing_hut: {
+    type: 'fishing_hut', label: 'Fishing Hut', costGold: 36, costTimber: 14, costStone: 4, upkeep: 1,
+    capacity: 0, workerSlots: 2, jobProvided: 'Fisher', width: 76, height: 58, preferredZone: 'river',
+    summary: 'Riverbank stilt hut with pier & boat supplying steady fresh fish.', buildable: true,
   },
   timber_mill: {
     type: 'timber_mill', label: 'Timber Mill', costGold: 38, costTimber: 8, costStone: 6, upkeep: 2,
@@ -301,6 +314,15 @@ export const CRAFTING_RECIPES: import('./types').CraftingRecipe[] = [
     prestigeDelta: 3,
   },
   {
+    id: 'smoke_fish',
+    label: 'Smoke River Fish',
+    summary: 'Cure fresh fish with timber smoke into hearty rations (+12 Bread, +2 Morale).',
+    goldCost: 0,
+    inputs: { fish: 8, timber: 2 },
+    outputs: { bread: 12 },
+    moraleDelta: 2,
+  },
+  {
     id: 'dress_stone',
     label: 'Cut Dressed Ashlar',
     summary: 'Shape raw timber & stone into refined manor masonry (+10 Prestige).',
@@ -320,6 +342,10 @@ export const RECRUIT_QUOTES: Partial<Record<JobId, string[]>> = {
   Farmer: [
     'I can read rainclouds better than any priest reads Latin.',
     'Show me black loam and I’ll fill your granary by harvest.',
+  ],
+  Fisher: [
+    'Trout run thick beneath the stone bridge right after dawn.',
+    'Give me cedar planks for a net rack and I’ll feed the whole square.',
   ],
   Blacksmith: [
     'Steel holds better when folded twice over pine charcoal.',

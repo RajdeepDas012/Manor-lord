@@ -29,11 +29,13 @@ import {
   CommodityId,
   CommodityState,
   DiseaseType,
+  FarmStage,
   JobId,
   LifeStage,
   LordMember,
   MentalState,
   NpcBrain,
+  NpcTradeOffer,
   Raider,
   RecruitCandidate,
   Season,
@@ -41,6 +43,7 @@ import {
   StoryChoice,
   TalentId,
   TalentTier,
+  TravellingMerchant,
   Villager,
   VillagerTalent,
   WeatherType,
@@ -253,13 +256,145 @@ export function generateRecruits(state: WorldState): RecruitCandidate[] {
   });
 }
 
+export function getFarmStageFromGrowth(growth: number, season: Season): FarmStage {
+  if (season === 'Winter') return 'fallow';
+  if (growth < 0.2) return 'plowing';
+  if (growth < 0.4) return 'seeding';
+  if (growth < 0.72) return 'growing';
+  if (growth < 0.9) return 'ripening';
+  return 'harvesting';
+}
+
+export function getFarmStageLabel(stage?: FarmStage): string {
+  switch (stage) {
+    case 'plowing': return 'Plowing Soil';
+    case 'seeding': return 'Seeding Grain';
+    case 'growing': return 'Growing Shoots';
+    case 'ripening': return 'Ripening Wheat';
+    case 'harvesting': return 'Harvesting Sheaves';
+    case 'fallow': return 'Winter Fallow';
+    default: return 'Tending Field';
+  }
+}
+
+export function generateTravellingMerchant(state: WorldState): TravellingMerchant {
+  const names = ['Master Halden', 'Lady Mirela', 'Peddler Corin', 'Factor Odo', 'Trader Sybilla'];
+  const origins = ['Highmarch Guild', 'Southport Docks', 'Crownbridge Fair', 'Amberford Abbey', 'Redhaven'];
+  const quotes = [
+    'Fresh wares straight across the stone bridge—fair coin buys fine goods!',
+    'Wagons are heavy, my Lord. Trade surplus grain or cloth before I roll west.',
+    'Best iron, cedar, and remedies this side of the king’s road.',
+  ];
+  const p = (id: CommodityId, mult: number) => Math.max(1, Math.round(state.commodities[id].price * mult));
+  const offers: NpcTradeOffer[] = [
+    { id: uid('tr'), commodity: 'timber', mode: 'buy', unitPrice: p('timber', 0.85), maxQty: 24, remainingQty: 24, note: 'Seasoned oak discount' },
+    { id: uid('tr'), commodity: 'iron', mode: 'buy', unitPrice: p('iron', 0.88), maxQty: 12, remainingQty: 12, note: 'Bulk smelter bars' },
+    { id: uid('tr'), commodity: 'herbs', mode: 'buy', unitPrice: p('herbs', 0.85), maxQty: 10, remainingQty: 10, note: 'Southern apothecary bundle' },
+    { id: uid('tr'), commodity: 'fish', mode: 'buy', unitPrice: p('fish', 0.82), maxQty: 16, remainingQty: 16, note: 'Salted coastal catch' },
+    { id: uid('tr'), commodity: 'cloth', mode: 'sell', unitPrice: p('cloth', 1.25), maxQty: 15, remainingQty: 15, note: 'High export demand' },
+    { id: uid('tr'), commodity: 'ale', mode: 'sell', unitPrice: p('ale', 1.24), maxQty: 16, remainingQty: 16, note: 'Wanted by river inns' },
+    { id: uid('tr'), commodity: 'bread', mode: 'sell', unitPrice: p('bread', 1.18), maxQty: 20, remainingQty: 20, note: 'Road provisions' },
+  ];
+  return {
+    active: true,
+    name: pick(names),
+    origin: pick(origins),
+    daysLeft: 6,
+    quote: pick(quotes),
+    offers,
+  };
+}
+
+export function getVillagerTradeOffers(state: WorldState, v: Villager): NpcTradeOffer[] {
+  if (!v.alive || v.lifeStage === 'Child') return [];
+  const price = (id: CommodityId, mult: number) => Math.max(1, Math.round(state.commodities[id].price * mult));
+  const discount = hasTalent(v, 'silver_tongue') ? 0.96 : v.loyalty > 78 ? 0.9 : v.loyalty < 35 ? 1.15 : 1;
+  const sellBonus = v.loyalty > 75 ? 1.12 : 1.02;
+  const offers: NpcTradeOffer[] = [];
+
+  if (v.job === 'Farmer') {
+    offers.push(
+      { id: `${v.id}_g_b`, commodity: 'grain', mode: 'buy', unitPrice: price('grain', 0.82 * discount), maxQty: 18, remainingQty: 18, note: 'Farmstead surplus' },
+      { id: `${v.id}_t_s`, commodity: 'timber', mode: 'sell', unitPrice: price('timber', 1.12 * sellBonus), maxQty: 10, remainingQty: 10, note: 'Fence & barn repairs' },
+      { id: `${v.id}_b_s`, commodity: 'bread', mode: 'sell', unitPrice: price('bread', 1.08 * sellBonus), maxQty: 10, remainingQty: 10, note: 'Field lunch loaves' },
+    );
+  } else if (v.job === 'Fisher') {
+    offers.push(
+      { id: `${v.id}_f_b`, commodity: 'fish', mode: 'buy', unitPrice: price('fish', 0.8 * discount), maxQty: 14, remainingQty: 14, note: 'Fresh creek catch' },
+      { id: `${v.id}_a_s`, commodity: 'ale', mode: 'sell', unitPrice: price('ale', 1.14 * sellBonus), maxQty: 8, remainingQty: 8, note: 'Warmth by the river' },
+    );
+  } else if (v.job === 'Woodcutter') {
+    offers.push(
+      { id: `${v.id}_tm_b`, commodity: 'timber', mode: 'buy', unitPrice: price('timber', 0.8 * discount), maxQty: 18, remainingQty: 18, note: 'Fresh felled logs' },
+      { id: `${v.id}_f_s`, commodity: 'fish', mode: 'sell', unitPrice: price('fish', 1.1 * sellBonus), maxQty: 10, remainingQty: 10, note: 'Woodland supper' },
+    );
+  } else if (v.job === 'Miner') {
+    offers.push(
+      { id: `${v.id}_st_b`, commodity: 'stone', mode: 'buy', unitPrice: price('stone', 0.82 * discount), maxQty: 14, remainingQty: 14, note: 'Cut quarry ashlar' },
+      { id: `${v.id}_ir_b`, commodity: 'iron', mode: 'buy', unitPrice: price('iron', 0.88 * discount), maxQty: 8, remainingQty: 8, note: 'Rich hillside vein' },
+      { id: `${v.id}_al_s`, commodity: 'ale', mode: 'sell', unitPrice: price('ale', 1.15 * sellBonus), maxQty: 8, remainingQty: 8, note: 'Quarry thirst' },
+    );
+  } else if (v.job === 'Baker') {
+    offers.push(
+      { id: `${v.id}_br_b`, commodity: 'bread', mode: 'buy', unitPrice: price('bread', 0.86 * discount), maxQty: 14, remainingQty: 14, note: 'Oven-warm loaves' },
+      { id: `${v.id}_gr_s`, commodity: 'grain', mode: 'sell', unitPrice: price('grain', 1.14 * sellBonus), maxQty: 18, remainingQty: 18, note: 'Milling flour stock' },
+    );
+  } else if (v.job === 'Blacksmith') {
+    offers.push(
+      { id: `${v.id}_ir_b2`, commodity: 'iron', mode: 'buy', unitPrice: price('iron', 0.9 * discount), maxQty: 10, remainingQty: 10, note: 'Tempered ingots' },
+      { id: `${v.id}_tm_s`, commodity: 'timber', mode: 'sell', unitPrice: price('timber', 1.1 * sellBonus), maxQty: 12, remainingQty: 12, note: 'Forge charcoal fuel' },
+    );
+  } else if (v.job === 'Merchant') {
+    offers.push(
+      { id: `${v.id}_cl_b`, commodity: 'cloth', mode: 'buy', unitPrice: price('cloth', 0.86 * discount), maxQty: 10, remainingQty: 10, note: 'Guild stall bolts' },
+      { id: `${v.id}_hb_b`, commodity: 'herbs', mode: 'buy', unitPrice: price('herbs', 0.88 * discount), maxQty: 8, remainingQty: 8, note: 'Caravan remedies' },
+      { id: `${v.id}_wl_s`, commodity: 'wool', mode: 'sell', unitPrice: price('wool', 1.15 * sellBonus), maxQty: 12, remainingQty: 12, note: 'Bartered stock' },
+    );
+  } else if (v.job === 'Tavernkeeper') {
+    offers.push(
+      { id: `${v.id}_al_b`, commodity: 'ale', mode: 'buy', unitPrice: price('ale', 0.85 * discount), maxQty: 12, remainingQty: 12, note: 'Spiced kegs' },
+      { id: `${v.id}_fi_s`, commodity: 'fish', mode: 'sell', unitPrice: price('fish', 1.16 * sellBonus), maxQty: 10, remainingQty: 10, note: 'Tavern stew pot' },
+    );
+  } else if (v.job === 'Apothecary') {
+    offers.push(
+      { id: `${v.id}_hb_b2`, commodity: 'herbs', mode: 'buy', unitPrice: price('herbs', 0.82 * discount), maxQty: 10, remainingQty: 10, note: 'Dried willow & sage' },
+      { id: `${v.id}_cl_s`, commodity: 'cloth', mode: 'sell', unitPrice: price('cloth', 1.16 * sellBonus), maxQty: 8, remainingQty: 8, note: 'Bandages & wraps' },
+    );
+  } else if (v.job === 'Weaver') {
+    offers.push(
+      { id: `${v.id}_wl_b`, commodity: 'wool', mode: 'buy', unitPrice: price('wool', 0.82 * discount), maxQty: 12, remainingQty: 12, note: 'Carded fleece' },
+      { id: `${v.id}_cl_b2`, commodity: 'cloth', mode: 'buy', unitPrice: price('cloth', 0.85 * discount), maxQty: 8, remainingQty: 8, note: 'Woven bolts' },
+    );
+  } else {
+    offers.push(
+      { id: `${v.id}_gr_s2`, commodity: 'grain', mode: 'sell', unitPrice: price('grain', 1.08 * sellBonus), maxQty: 8, remainingQty: 8, note: 'Household larder' },
+    );
+  }
+  return offers;
+}
+
 export function hydrateWorldState(state: WorldState): WorldState {
   state.particles = [];
   state.floatingTexts = [];
   if (typeof state.craftedTools !== 'number') state.craftedTools = 2;
   if (typeof state.recruitRefreshCost !== 'number') state.recruitRefreshCost = 12;
+  // Backfill newly added 'fish' commodity for older saved games
+  if (!state.commodities.fish) {
+    state.commodities.fish = {
+      id: 'fish',
+      label: COMMODITY_META.fish.label,
+      stock: COMMODITY_META.fish.startStock,
+      price: COMMODITY_META.fish.basePrice,
+      basePrice: COMMODITY_META.fish.basePrice,
+      trend: 0,
+      history: [COMMODITY_META.fish.basePrice, COMMODITY_META.fish.basePrice, COMMODITY_META.fish.basePrice],
+    };
+  }
   if (!Array.isArray(state.recruits) || state.recruits.length === 0) {
     state.recruits = generateRecruits(state);
+  }
+  if (!state.travellingMerchant) {
+    state.travellingMerchant = generateTravellingMerchant(state);
   }
   for (const v of state.villagers) {
     if (!Array.isArray(v.talents) || v.talents.length === 0) {
@@ -274,6 +409,9 @@ export function hydrateWorldState(state: WorldState): WorldState {
   }
   for (const b of state.buildings) {
     if (typeof b.buildProgress !== 'number') b.buildProgress = b.built ? 100 : 10;
+    if (b.type === 'farm' && !b.farmStage) {
+      b.farmStage = getFarmStageFromGrowth(b.cropGrowth ?? 0.45, state.season);
+    }
   }
   return state;
 }
@@ -355,7 +493,11 @@ export function getVillageMorale(state: WorldState): number {
 }
 
 export function getTotalFood(state: WorldState): number {
-  return Math.round(state.commodities.grain.stock * 0.65 + state.commodities.bread.stock);
+  return Math.round(
+    state.commodities.grain.stock * 0.65 +
+    state.commodities.bread.stock +
+    (state.commodities.fish?.stock ?? 0) * 0.85
+  );
 }
 
 export function getGuardCount(state: WorldState): { guards: number; mercenaries: number; totalPower: number } {
@@ -477,7 +619,9 @@ function makeBuilding(id: string, type: BuildingType, x: number, y: number, name
     smokePhase: Math.random() * Math.PI * 2,
     workerSlots: bp.workerSlots,
     jobProvided: bp.jobProvided,
-    cropGrowth: type === 'farm' ? 0.45 : undefined,
+    cropGrowth: type === 'farm' ? 0.12 : undefined,
+    farmStage: type === 'farm' ? 'plowing' : undefined,
+    farmCycleTimer: type === 'farm' ? 0 : undefined,
   };
 }
 
@@ -498,11 +642,17 @@ export function createInitialState(): WorldState {
 
   // Curated village layout matching our pastoral river-valley aesthetic
   const manor = makeBuilding('bld_manor', 'manor', 1125, 215, 'Aldervale Manor', 'Alder');
+  const townhall = makeBuilding('bld_townhall', 'townhall', 822, 290, 'Aldervale Townhall', 'Alder');
   const cottage1 = makeBuilding('bld_cot_1', 'cottage', 725, 405, 'Oakley Cottage', 'Oakley');
   const cottage2 = makeBuilding('bld_cot_2', 'cottage', 885, 420, 'Hargrave House', 'Hargrave');
   const cottage3 = makeBuilding('bld_cot_3', 'cottage', 695, 585, 'Briar Home', 'Briar');
   const farm1 = makeBuilding('bld_farm_1', 'farm', 265, 360, 'Westbrook Wheatfield', 'Oakley');
+  farm1.cropGrowth = 0.08;
+  farm1.farmStage = 'plowing';
   const farm2 = makeBuilding('bld_farm_2', 'farm', 250, 560, 'Riverbend Rye', 'Briar');
+  farm2.cropGrowth = 0.78;
+  farm2.farmStage = 'ripening';
+  const fishingHut = makeBuilding('bld_fish_1', 'fishing_hut', 575, 595, 'Reedbank Fishing Hut', 'Larkin');
   const timberMill = makeBuilding('bld_mill', 'timber_mill', 260, 175, 'Northpine Sawmill', 'Blackwood');
   const bakery = makeBuilding('bld_bakery', 'bakery', 790, 520, 'Warm Hearth Bakery', 'Miller');
   const tavern = makeBuilding('bld_tavern', 'tavern', 965, 540, 'The Brass Lantern Inn', 'Hargrave');
@@ -510,7 +660,7 @@ export function createInitialState(): WorldState {
   const chapel = makeBuilding('bld_chapel', 'chapel', 985, 240, 'St. Jude’s Chapel');
 
   const buildings: Building[] = [
-    manor, cottage1, cottage2, cottage3, farm1, farm2, timberMill, bakery, tavern, watchtower, chapel,
+    manor, townhall, cottage1, cottage2, cottage3, farm1, farm2, fishingHut, timberMill, bakery, tavern, watchtower, chapel,
   ];
 
   // Open build plots placed harmoniously across the valley
@@ -518,8 +668,8 @@ export function createInitialState(): WorldState {
     { id: 'plot_1', x: 185, y: 720, zone: 'farmland' },
     { id: 'plot_2', x: 380, y: 695, zone: 'farmland' },
     { id: 'plot_3', x: 405, y: 245, zone: 'forest' },
-    { id: 'plot_4', x: 755, y: 265, zone: 'village' },
-    { id: 'plot_5', x: 640, y: 315, zone: 'village' },
+    { id: 'plot_4', x: 675, y: 260, zone: 'village' },
+    { id: 'plot_5', x: 635, y: 335, zone: 'village' },
     { id: 'plot_6', x: 1125, y: 405, zone: 'hill' },
     { id: 'plot_7', x: 1155, y: 530, zone: 'village' },
     { id: 'plot_8', x: 1090, y: 645, zone: 'village' },
@@ -712,7 +862,18 @@ export function createInitialState(): WorldState {
     recruitRefreshCost: 12,
   };
 
+  // Add starting fisherman down at Reedbank Fishing Hut
+  const fisher = createVillager({
+    id: 'v_tobias', name: 'Tobias', surname: 'Larkin', sex: 'Male', age: 33, year: 1242,
+    job: 'Fisher', homeId: cottage3.id, workplaceId: fishingHut.id, trait: 'Stoic',
+    talents: [{ id: 'quick_learner', tier: 'Common' }],
+    x: 590, y: 585,
+    lastMemory: 'Tending his cedar rowboat and trout nets below the stone bridge.',
+  });
+  state.villagers.push(fisher);
+
   state.recruits = generateRecruits(state);
+  state.travellingMerchant = generateTravellingMerchant(state);
   return state;
 }
 
@@ -916,12 +1077,34 @@ function processNewDay(state: WorldState) {
     state.soilMoisture = clamp(state.soilMoisture + w.moistureDelta, 10, 100);
   }
 
-  // Farm crop growth
+  // Travelling merchant arrival/departure timer
+  if (state.travellingMerchant?.active) {
+    state.travellingMerchant.daysLeft -= 1;
+    if (state.travellingMerchant.daysLeft <= 0) {
+      state.travellingMerchant.active = false;
+      state.caravanTimer = 5;
+      addChronicle(state, 'economy', `${state.travellingMerchant.name} packed the caravan and rolled west along the bridge road.`);
+    }
+  } else {
+    state.caravanTimer = Math.max(0, state.caravanTimer - 1);
+    if (state.caravanTimer <= 0) {
+      state.travellingMerchant = generateTravellingMerchant(state);
+      addChronicle(state, 'economy', `Travelling merchant ${state.travellingMerchant.name} (${state.travellingMerchant.origin}) arrived at the town square!`);
+      soundEngine.playBell();
+    }
+  }
+
+  // Farm daily crop boost
   const moistureFactor = state.soilMoisture > 30 ? 1 : 0.45;
-  const seasonGrowth = state.season === 'Winter' ? 0 : state.season === 'Spring' ? 0.14 : state.season === 'Summer' ? 0.16 : 0.08;
+  const seasonGrowth = state.season === 'Winter' ? 0 : state.season === 'Spring' ? 0.14 : state.season === 'Summer' ? 0.16 : 0.09;
   for (const b of state.buildings) {
     if (b.built && b.type === 'farm') {
-      b.cropGrowth = clamp((b.cropGrowth ?? 0) + seasonGrowth * moistureFactor, 0, 1);
+      if (state.season === 'Winter') {
+        b.farmStage = 'fallow';
+      } else {
+        b.cropGrowth = clamp((b.cropGrowth ?? 0) + seasonGrowth * moistureFactor, 0, 1);
+        b.farmStage = getFarmStageFromGrowth(b.cropGrowth, state.season);
+      }
     }
   }
 
@@ -934,6 +1117,7 @@ function processNewDay(state: WorldState) {
   const hasWindmill = state.buildings.some((b) => b.built && b.type === 'windmill');
   const hasGranary = state.buildings.some((b) => b.built && b.type === 'granary');
   const hasGuildhall = state.buildings.some((b) => b.built && b.type === 'guildhall');
+  const hasTownhall = state.buildings.some((b) => b.built && b.type === 'townhall');
   const toolBonus = (state.craftedTools ?? 0) > 0 ? 1.12 : 1;
 
   // Daily production from workers
@@ -948,6 +1132,10 @@ function processNewDay(state: WorldState) {
       const amt = 1.9 * eff * wFactor * getTalentBonus(v, 'green_thumb') * (hasWindmill ? 1.28 : 1) * lvlMult;
       state.commodities.grain.stock += amt;
       if (work) work.seasonalRevenue += amt * state.commodities.grain.price * 0.4;
+    } else if (v.job === 'Fisher') {
+      const fishAmt = 1.75 * eff * (state.weather === 'Storm' ? 0.55 : 1) * lvlMult;
+      state.commodities.fish.stock += fishAmt;
+      if (work) work.seasonalRevenue += fishAmt * state.commodities.fish.price * 0.4;
     } else if (v.job === 'Woodcutter') {
       const amt = 1.55 * eff * (state.weather === 'Storm' ? 0.6 : 1) * lvlMult;
       state.commodities.timber.stock += amt;
@@ -1025,11 +1213,17 @@ function processNewDay(state: WorldState) {
     if (state.commodities.bread.stock >= needFood) {
       state.commodities.bread.stock -= needFood;
       v.hunger = clamp(v.hunger + 16 * rationMult, 0, 100);
+    } else if (state.commodities.fish.stock >= needFood) {
+      state.commodities.fish.stock -= needFood;
+      v.hunger = clamp(v.hunger + 14 * rationMult, 0, 100);
     } else if (state.commodities.grain.stock >= needFood) {
       state.commodities.grain.stock -= needFood;
       v.hunger = clamp(v.hunger + 9 * rationMult, 0, 100);
     } else {
       v.hunger = clamp(v.hunger - 14, 0, 100);
+    }
+    if (hasTownhall) {
+      v.loyalty = clamp(v.loyalty + 0.35, 0, 100);
     }
 
     // Winter firewood heating
@@ -1529,6 +1723,45 @@ export function tickSimulation(state: WorldState, rawDt: number) {
     if ((v.socialCooldown ?? 0) > 0) v.socialCooldown = Math.max(0, (v.socialCooldown ?? 0) - dt);
   }
 
+  // Real-time noticeable farming lifecycle: Plowing -> Seeding -> Growing -> Ripening -> Harvesting
+  if (state.season !== 'Winter') {
+    for (const b of state.buildings) {
+      if (!b.built || b.type !== 'farm') continue;
+      const nearbyFarmers = living.filter(
+        (v) => v.job === 'Farmer' && Math.hypot(v.x - b.x, v.y - b.y) < 125
+      );
+      const workerBoost = 1 + nearbyFarmers.length * 0.95;
+      const cycleRate = (0.0115 * workerBoost * (1 + (b.level - 1) * 0.25)) * simDt;
+      const prevStage = b.farmStage ?? getFarmStageFromGrowth(b.cropGrowth ?? 0, state.season);
+      b.cropGrowth = (b.cropGrowth ?? 0) + cycleRate;
+
+      if (b.cropGrowth >= 1.0) {
+        const harvestYield = Math.round(14 + b.level * 5 + nearbyFarmers.length * 3);
+        state.commodities.grain.stock += harvestYield;
+        b.cropGrowth = 0;
+        b.farmStage = 'plowing';
+        spawnParticles(state, b.x, b.y - 8, 'dust', 10, '#dfbe6a');
+        spawnFloatingText(state, b.x, b.y - 40, `+${harvestYield} Grain Harvested!`, '#f5d78e');
+        addChronicle(state, 'economy', `${b.name} completed a harvest (+${harvestYield} Grain).`);
+      } else {
+        b.farmStage = getFarmStageFromGrowth(b.cropGrowth, state.season);
+      }
+
+      // Live farmer activity labels matching exact stage
+      if (nearbyFarmers.length > 0) {
+        for (const f of nearbyFarmers) {
+          f.activity = getFarmStageLabel(b.farmStage);
+        }
+        if (b.farmStage !== prevStage && Math.random() < 0.9) {
+          spawnFloatingText(state, b.x, b.y - 34, getFarmStageLabel(b.farmStage), '#e6d39c');
+        }
+        if (b.farmStage === 'plowing' && Math.random() < simDt * 1.1) {
+          spawnParticles(state, b.x + (Math.random() - 0.5) * 65, b.y + (Math.random() - 0.5) * 35, 'dust', 1, '#7a593a');
+        }
+      }
+    }
+  }
+
   // Advance active building construction sites with physical workers & baseline crew
   const hasBuilderYard = state.buildings.some((b) => b.built && b.type === 'builder_yard');
   const toolBuildMult = (state.craftedTools ?? 0) > 0 ? 1.25 : 1;
@@ -1870,6 +2103,83 @@ export function refreshRecruitBoard(state: WorldState): { ok: boolean; reason?: 
   state.recruits = generateRecruits(state);
   addChronicle(state, 'decree', `Sent riders out for ${cost}c to invite new craftsmen & mercenaries.`);
   soundEngine.playSelect();
+  return { ok: true };
+}
+
+export function summonCaravan(state: WorldState): { ok: boolean; reason?: string } {
+  const fee = 15;
+  if (state.treasury < fee) return { ok: false, reason: `Need ${fee} crowns messenger fee.` };
+  state.treasury -= fee;
+  state.travellingMerchant = generateTravellingMerchant(state);
+  addChronicle(state, 'economy', `Sent a courier (${fee}c) summoning ${state.travellingMerchant.name} to the town square.`);
+  soundEngine.playBell();
+  return { ok: true };
+}
+
+export function executeCaravanTrade(
+  state: WorldState,
+  offerId: string,
+  qty: number
+): { ok: boolean; reason?: string } {
+  const cm = state.travellingMerchant;
+  if (!cm || !cm.active) return { ok: false, reason: 'No travelling merchant is currently in town.' };
+  const offer = cm.offers.find((o) => o.id === offerId);
+  if (!offer || offer.remainingQty < qty || qty <= 0) return { ok: false, reason: 'Offer exhausted.' };
+  const total = offer.unitPrice * qty;
+  const com = state.commodities[offer.commodity];
+  if (offer.mode === 'buy') {
+    if (state.treasury < total) return { ok: false, reason: `Need ${total} crowns.` };
+    state.treasury -= total;
+    com.stock += qty;
+    state.seasonalTradeNet -= total;
+    addChronicle(state, 'economy', `Bought ${qty} ${com.label} from ${cm.name} for ${total}c.`);
+  } else {
+    if (com.stock < qty) return { ok: false, reason: `Need ${qty} ${com.label} in stock.` };
+    com.stock -= qty;
+    state.treasury += total;
+    state.seasonalTradeNet += total;
+    addChronicle(state, 'economy', `Sold ${qty} ${com.label} to ${cm.name} for ${total}c.`);
+  }
+  offer.remainingQty -= qty;
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function executeVillagerTrade(
+  state: WorldState,
+  villagerId: string,
+  commodity: CommodityId,
+  mode: 'buy' | 'sell',
+  unitPrice: number,
+  qty: number
+): { ok: boolean; reason?: string } {
+  const v = state.villagers.find((x) => x.id === villagerId);
+  if (!v || !v.alive) return { ok: false, reason: 'Villager unavailable.' };
+  const com = state.commodities[commodity];
+  const total = Math.max(1, Math.round(unitPrice * qty));
+  if (mode === 'buy') {
+    if (state.treasury < total) return { ok: false, reason: `Need ${total} crowns.` };
+    state.treasury -= total;
+    com.stock += qty;
+    v.wealth += total;
+    v.loyalty = clamp(v.loyalty + 2.5, 0, 100);
+    state.seasonalTradeNet -= total;
+    addMemory(v, `Sold ${qty} ${com.label} directly to the Lord for ${total}c.`);
+    addChronicle(state, 'economy', `Bought ${qty} ${com.label} from ${v.name} ${v.surname} (${total}c).`);
+  } else {
+    if (com.stock < qty) return { ok: false, reason: `Need ${qty} ${com.label}.` };
+    com.stock -= qty;
+    state.treasury += total;
+    v.wealth = Math.max(0, v.wealth - Math.min(v.wealth, Math.round(total * 0.4)));
+    v.loyalty = clamp(v.loyalty + 1.5, 0, 100);
+    state.seasonalTradeNet += total;
+    addMemory(v, `Purchased ${qty} ${com.label} from the manor stores.`);
+    addChronicle(state, 'economy', `Sold ${qty} ${com.label} to ${v.name} ${v.surname} (${total}c).`);
+  }
+  updateNpcBrain(state, v);
+  spawnParticles(state, v.x, v.y - 16, 'coin', 5, '#f5c36b');
+  spawnFloatingText(state, v.x, v.y - 30, mode === 'buy' ? `+${qty} ${com.label}` : `+${total}c`, '#f5d78e');
+  soundEngine.playCoin();
   return { ok: true };
 }
 

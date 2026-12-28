@@ -7,6 +7,9 @@ import {
   RefreshCw,
   ScrollText,
   Sparkles,
+  Sprout,
+  Store,
+  Truck,
   UserPlus,
   Users,
   Wrench,
@@ -24,9 +27,11 @@ import {
 import {
   getDepositYieldRate,
   getEffectiveLoanRate,
+  getFarmStageLabel,
   getGuardCount,
   getLivingVillagers,
   getMentalState,
+  getVillagerTradeOffers,
 } from '../game/simulation';
 import { BuildingType, CommodityId, JobId, StoryEvent, TaxPolicy, WorldState } from '../game/types';
 
@@ -41,6 +46,9 @@ interface LedgerDrawerProps {
   onAssignJob: (villagerId: string, job: JobId) => void;
   onUpdateTax: (patch: Partial<TaxPolicy>) => void;
   onTrade: (id: CommodityId, mode: 'buy' | 'sell', qty: number) => void;
+  onTradeWithVillager: (villagerId: string, commodity: CommodityId, mode: 'buy' | 'sell', unitPrice: number, qty: number) => void;
+  onCaravanTrade: (offerId: string, qty: number) => void;
+  onSummonCaravan: () => void;
   onTakeLoan: (amount: number, seasons: number) => void;
   onRepayLoan: (loanId: string, amount: number) => void;
   onBankReserve: (mode: 'deposit' | 'withdraw', amount: number) => void;
@@ -64,6 +72,9 @@ export function LedgerDrawer({
   onAssignJob,
   onUpdateTax,
   onTrade,
+  onTradeWithVillager,
+  onCaravanTrade,
+  onSummonCaravan,
   onTakeLoan,
   onRepayLoan,
   onBankReserve,
@@ -78,6 +89,7 @@ export function LedgerDrawer({
   onPetitionGenerated,
 }: LedgerDrawerProps) {
   const [peopleFilter, setPeopleFilter] = useState<'living' | 'memorial'>('living');
+  const [economyView, setEconomyView] = useState<'market' | 'caravan'>('market');
   const [petitionLoading, setPetitionLoading] = useState(false);
   const [petitionError, setPetitionError] = useState<string | null>(null);
 
@@ -279,9 +291,172 @@ export function LedgerDrawer({
           </>
         )}
 
-        {/* ================= ECONOMY, TAX & BANK ================= */}
+        {/* ================= ECONOMY, TAX, CARAVAN & BANK ================= */}
         {tab === 'economy' && (
           <>
+            <div className="flex items-center gap-1 bg-[#29221b] p-0.5 rounded-sm border border-[#4a3d2e]">
+              <button
+                type="button"
+                onClick={() => setEconomyView('market')}
+                className={`flex-1 px-2.5 py-1.5 text-[11px] rounded-sm cursor-pointer transition-colors ${
+                  economyView === 'market' ? 'bg-[#d4a24c] text-[#1a140f] font-semibold' : 'text-[#c9b99e] hover:text-[#f6ecd7]'
+                }`}
+              >
+                Market, Taxes &amp; Bank
+              </button>
+              <button
+                type="button"
+                onClick={() => setEconomyView('caravan')}
+                className={`flex-1 px-2.5 py-1.5 text-[11px] rounded-sm cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                  economyView === 'caravan' ? 'bg-[#d4a24c] text-[#1a140f] font-semibold' : 'text-[#c9b99e] hover:text-[#f6ecd7]'
+                }`}
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>Caravan &amp; Traders</span>
+              </button>
+            </div>
+
+            {economyView === 'caravan' && (
+              <>
+                {/* Travelling Merchant Caravan */}
+                <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                        <Truck className="w-4 h-4 text-[#d4a24c]" />
+                        <span>Travelling Merchant</span>
+                      </h3>
+                      <p className="text-[11px] text-[#a9987d]">
+                        {state.travellingMerchant?.active
+                          ? `${state.travellingMerchant.name} of ${state.travellingMerchant.origin} · Departs in ${state.travellingMerchant.daysLeft}d`
+                          : 'Road caravan is currently away between market towns.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onSummonCaravan}
+                      disabled={state.treasury < 15}
+                      className="px-2.5 py-1.5 text-[11px] bg-[#2a221a] hover:bg-[#382e24] disabled:opacity-40 border border-[#544432] text-[#ebd9b8] rounded-sm cursor-pointer shrink-0"
+                    >
+                      Summon (15c)
+                    </button>
+                  </div>
+
+                  {state.travellingMerchant?.active ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] italic text-[#d8c7a7] bg-[#251f19] border border-[#3e3226] px-2.5 py-1.5 rounded-sm">
+                        “{state.travellingMerchant.quote}”
+                      </p>
+                      <div className="divide-y divide-[#332a20]">
+                        {state.travellingMerchant.offers.map((offer) => {
+                          const com = state.commodities[offer.commodity];
+                          const qty = Math.min(4, offer.remainingQty);
+                          const cost = offer.unitPrice * qty;
+                          const canDo =
+                            offer.remainingQty > 0 &&
+                            (offer.mode === 'buy' ? state.treasury >= cost : com.stock >= qty);
+                          return (
+                            <div key={offer.id} className="py-2 flex items-center justify-between gap-2 tabular-nums">
+                              <div className="min-w-0">
+                                <div className="text-[#f1e4c9] font-medium">
+                                  {offer.mode === 'buy' ? 'Buy' : 'Sell'} {com.label} · {offer.unitPrice}c/ea
+                                </div>
+                                <div className="text-[10.5px] text-[#a6957b]">
+                                  {offer.note} · {offer.remainingQty}/{offer.maxQty} left
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!canDo}
+                                onClick={() => onCaravanTrade(offer.id, qty)}
+                                className={`px-2.5 py-1 text-[11px] rounded-sm shrink-0 cursor-pointer disabled:opacity-40 ${
+                                  offer.mode === 'buy'
+                                    ? 'bg-[#362b1c] hover:bg-[#463825] border border-[#7c6137] text-[#f5dfb1]'
+                                    : 'bg-[#283326] hover:bg-[#334031] border border-[#52694f] text-[#d5ead0]'
+                                }`}
+                              >
+                                {offer.remainingQty <= 0
+                                  ? 'Sold Out'
+                                  : offer.mode === 'buy'
+                                    ? `Buy ${qty} (${cost}c)`
+                                    : `Sell ${qty} (+${cost}c)`}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#9e8e75] py-2">
+                      Send a courier for 15c or wait for the next merchant wagon to cross the stone bridge.
+                    </p>
+                  )}
+                </section>
+
+                {/* Direct Trade with Townspeople (Farmers, Fishers, Woodcutters, Miners, Merchants...) */}
+                <section className="space-y-2.5">
+                  <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                    <Store className="w-4 h-4 text-[#d4a24c]" />
+                    <span>Trade with Townspeople</span>
+                  </h3>
+                  <p className="text-[11px] text-[#a9987d]">
+                    Deal directly with your farmers, fishers, woodcutters, quarry miners, bakers, and merchants.
+                  </p>
+                  <div className="space-y-2.5">
+                    {living
+                      .filter((v) => v.lifeStage !== 'Child' && getVillagerTradeOffers(state, v).length > 0)
+                      .slice(0, 12)
+                      .map((v) => {
+                        const offers = getVillagerTradeOffers(state, v);
+                        return (
+                          <div key={v.id} className="p-2.5 bg-[#262019] border border-[#403428] rounded-sm space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => onSelectVillager(v.id)}
+                                className="font-semibold text-[#f5e7cb] hover:text-[#f0c76f] cursor-pointer"
+                              >
+                                {v.name} {v.surname}
+                              </button>
+                              <span className="text-[#b8a589] tabular-nums">
+                                {JOB_DEFS[v.job].label} · Purse {Math.round(v.wealth)}c
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {offers.map((offer) => {
+                                const com = state.commodities[offer.commodity];
+                                const qty = 4;
+                                const cost = offer.unitPrice * qty;
+                                const canDo = offer.mode === 'buy' ? state.treasury >= cost : com.stock >= qty;
+                                return (
+                                  <button
+                                    key={offer.id}
+                                    type="button"
+                                    disabled={!canDo}
+                                    onClick={() => onTradeWithVillager(v.id, offer.commodity, offer.mode, offer.unitPrice, qty)}
+                                    className={`px-2 py-1 text-[10.5px] rounded-sm cursor-pointer disabled:opacity-40 tabular-nums ${
+                                      offer.mode === 'buy'
+                                        ? 'bg-[#33291b] hover:bg-[#423523] border border-[#6e5838] text-[#f4dfb0]'
+                                        : 'bg-[#263124] hover:bg-[#313f2f] border border-[#4d634a] text-[#d5ead0]'
+                                    }`}
+                                  >
+                                    {offer.mode === 'buy'
+                                      ? `Buy ${qty} ${com.label} (${cost}c)`
+                                      : `Sell ${qty} ${com.label} (+${cost}c)`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {economyView === 'market' && (
+              <>
             {/* Tax Policies */}
             <section className="space-y-3 pb-4 border-b border-[#3a2f23]">
               <div className="flex items-center justify-between">
@@ -480,6 +655,8 @@ export function LedgerDrawer({
                 </div>
               )}
             </section>
+              </>
+            )}
           </>
         )}
 
@@ -669,6 +846,43 @@ export function LedgerDrawer({
         {/* ================= TOWN CONSTRUCTION, CRAFTING & UPGRADES ================= */}
         {tab === 'town' && (
           <>
+            {/* Live Farm Lifecycle Progress */}
+            {state.buildings.some((b) => b.built && b.type === 'farm') && (
+              <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+                <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                  <Sprout className="w-4 h-4 text-[#8dc464]" />
+                  <span>Farm Field Cycles</span>
+                </h3>
+                <div className="space-y-2">
+                  {state.buildings
+                    .filter((b) => b.built && b.type === 'farm')
+                    .map((b) => {
+                      const pct = Math.min(100, Math.round((b.cropGrowth ?? 0) * 100));
+                      const stageLabel = getFarmStageLabel(b.farmStage);
+                      const barCol =
+                        b.farmStage === 'harvesting' || b.farmStage === 'ripening'
+                          ? 'bg-[#e3b549]'
+                          : b.farmStage === 'fallow'
+                            ? 'bg-[#8ea5b3]'
+                            : b.farmStage === 'plowing'
+                              ? 'bg-[#8e6742]'
+                              : 'bg-[#6ca652]';
+                      return (
+                        <div key={b.id} className="p-2.5 bg-[#262019] border border-[#443728] rounded-sm space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] tabular-nums">
+                            <span className="font-medium text-[#f4e6ca]">{b.name}</span>
+                            <span className="text-[#d6be86]">{stageLabel} · {pct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-[#332a21] rounded-xs overflow-hidden">
+                            <div className={`h-full transition-all duration-300 ${barCol}`} style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </section>
+            )}
+
             {/* Active Construction Sites */}
             {state.buildings.some((b) => !b.built) && (
               <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">

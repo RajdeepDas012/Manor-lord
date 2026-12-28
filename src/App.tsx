@@ -32,6 +32,8 @@ import {
   clearSavedGame,
   craftRecipe,
   createInitialState,
+  executeCaravanTrade,
+  executeVillagerTrade,
   getMentalState,
   grantBonus,
   hasSavedGame,
@@ -46,6 +48,7 @@ import {
   rushBuilding,
   saveGame,
   skipToNextSeason,
+  summonCaravan,
   takeLoan,
   tradeCommodity,
   treatVillager,
@@ -472,6 +475,24 @@ export default function App() {
                     if (!res.ok && res.reason) showToast(res.reason);
                     bumpUi();
                   }}
+                  onTradeWithVillager={(vid, commodity, mode, unitPrice, qty) => {
+                    const res = executeVillagerTrade(st, vid, commodity, mode, unitPrice, qty);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast(mode === 'buy' ? 'Bought directly from villager!' : 'Sold wares directly to villager!');
+                    bumpUi();
+                  }}
+                  onCaravanTrade={(offerId, qty) => {
+                    const res = executeCaravanTrade(st, offerId, qty);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Caravan trade completed!');
+                    bumpUi();
+                  }}
+                  onSummonCaravan={() => {
+                    const res = summonCaravan(st);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Merchant caravan arrived at the town square!');
+                    bumpUi();
+                  }}
                   onTakeLoan={(amt, seas) => {
                     const res = takeLoan(st, amt, seas);
                     if (!res.ok && res.reason) showToast(res.reason);
@@ -600,6 +621,12 @@ export default function App() {
                   onGift={(vid) => {
                     const res = grantBonus(st, vid);
                     if (!res.ok && res.reason) showToast(res.reason);
+                    bumpUi();
+                  }}
+                  onTradeWithVillager={(vid, commodity, mode, unitPrice, qty) => {
+                    const res = executeVillagerTrade(st, vid, commodity, mode, unitPrice, qty);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast(mode === 'buy' ? 'Purchased goods from villager!' : 'Sold goods to villager!');
                     bumpUi();
                   }}
                   onDialogueUpdate={(vid, payload) => {
