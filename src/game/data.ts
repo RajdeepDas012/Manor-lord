@@ -1,0 +1,278 @@
+import { BuildingBlueprint, BuildingType, CommodityId, JobDef, JobId, PersonalityTrait, Season, StoryEvent } from './types';
+
+export const WORLD_WIDTH = 1480;
+export const WORLD_HEIGHT = 900;
+export const DAYS_PER_SEASON = 10;
+
+export const ART_ASSETS = {
+  titleBackdrop: '/src/assets/images/title_village_backdrop_1798459359891.jpg',
+  lordPortrait: '/src/assets/images/lord_portrait_1798459360669.jpg',
+  feast: '/src/assets/images/event_harvest_feast_1798459359863.jpg',
+  winter: '/src/assets/images/event_winter_storm_1798459361583.jpg',
+  caravan: '/src/assets/images/event_merchant_caravan_1798459361768.jpg',
+} as const;
+
+export const SEASONS: Season[] = ['Spring', 'Summer', 'Autumn', 'Winter'];
+
+export const CHARTER_RANKS = [
+  { name: 'Hamlet', prestigeRequired: 0, popRequired: 0, taxCapBonus: 0 },
+  { name: 'Free Village', prestigeRequired: 120, popRequired: 14, taxCapBonus: 20 },
+  { name: 'Market Town', prestigeRequired: 280, popRequired: 18, taxCapBonus: 45 },
+  { name: 'Shire Barony', prestigeRequired: 500, popRequired: 24, taxCapBonus: 80 },
+  { name: 'Grand Earldom', prestigeRequired: 800, popRequired: 30, taxCapBonus: 140 },
+];
+
+export const MALE_NAMES = [
+  'Alden', 'Bram', 'Cedric', 'Doran', 'Edmund', 'Fletcher', 'Garrick', 'Hal', 'Hugh',
+  'Ivor', 'Julian', 'Leofric', 'Martin', 'Oswin', 'Piers', 'Rowan', 'Simon', 'Thomas', 'Walter', 'Willem',
+];
+
+export const FEMALE_NAMES = [
+  'Agnes', 'Beatrice', 'Clara', 'Edith', 'Elinor', 'Freya', 'Greta', 'Hannah', 'Isolde',
+  'Joan', 'Mabel', 'Margery', 'Nora', 'Opal', 'Rosamund', 'Sybil', 'Tamsin', 'Winifred', 'Ysolde',
+];
+
+export const HOUSE_SURNAMES = [
+  'Alder', 'Ashford', 'Blackwood', 'Bramble', 'Briar', 'Crowley', 'Dunwell', 'Farrow',
+  'Greenfield', 'Hargrave', 'Holloway', 'Larkin', 'Miller', 'Oakley', 'Redstone', 'Thorn', 'Wainwright', 'Whitaker',
+];
+
+export const PERSONALITY_TRAITS: PersonalityTrait[] = [
+  'Industrious', 'Loyal', 'Greedy', 'Stoic', 'Anxious', 'Kind', 'Ambitious', 'Devout', 'Bitter', 'Jovial',
+];
+
+export const SKIN_TONES = ['#e7c3a3', '#d8a982', '#c89268', '#f0cfb2', '#a8744f'];
+export const HAIR_COLORS = ['#3b2a1d', '#5c3d22', '#261e1a', '#8c5a2b', '#b88e4d', '#7d7a74'];
+export const TUNIC_COLORS = ['#566d4a', '#7c5338', '#465d75', '#8b463d', '#6e5c45', '#5d4d6b', '#4d6f6a', '#937846'];
+
+export const JOB_DEFS: Record<JobId, JobDef> = {
+  Unassigned: { id: 'Unassigned', label: 'Laborer', baseWage: 2, summary: 'Odd jobs and hauling', combat: false },
+  Child: { id: 'Child', label: 'Child', baseWage: 0, summary: 'Grows into a youth at age 12', combat: false },
+  Farmer: { id: 'Farmer', label: 'Farmer', baseWage: 4, buildingType: 'farm', summary: 'Grows grain based on weather & soil', combat: false },
+  Woodcutter: { id: 'Woodcutter', label: 'Woodcutter', baseWage: 4, buildingType: 'timber_mill', summary: 'Fells timber for building & winter fuel', combat: false },
+  Miner: { id: 'Miner', label: 'Stone Mason', baseWage: 5, buildingType: 'quarry', summary: 'Extracts stone and iron ore', combat: false },
+  Baker: { id: 'Baker', label: 'Baker', baseWage: 5, buildingType: 'bakery', summary: 'Bakes grain into nutritious bread', combat: false },
+  Blacksmith: { id: 'Blacksmith', label: 'Blacksmith', baseWage: 6, buildingType: 'smithy', summary: 'Forges tools and arms the guard', combat: false },
+  Merchant: { id: 'Merchant', label: 'Merchant', baseWage: 6, buildingType: 'market', summary: 'Boosts tariff revenue & trade deals', combat: false },
+  Tavernkeeper: { id: 'Tavernkeeper', label: 'Tavernkeeper', baseWage: 5, buildingType: 'tavern', summary: 'Brews ale & eases villager stress', combat: false },
+  Apothecary: { id: 'Apothecary', label: 'Apothecary', baseWage: 6, buildingType: 'apothecary', summary: 'Gathers herbs & cures sickness', combat: false },
+  Weaver: { id: 'Weaver', label: 'Weaver', baseWage: 4, buildingType: 'weaver', summary: 'Spins wool into warm winter cloth', combat: false },
+  Scholar: { id: 'Scholar', label: 'Steward', baseWage: 6, buildingType: 'chapel', summary: 'Calms unrest & writes chronicles', combat: false },
+  Guard: { id: 'Guard', label: 'Village Guard', baseWage: 7, buildingType: 'watchtower', summary: 'Local militia protecting the village', combat: true },
+  Mercenary: { id: 'Mercenary', label: 'Mercenary', baseWage: 14, buildingType: 'watchtower', summary: 'Elite sellsword; deserts if unpaid', combat: true },
+};
+
+export const ASSIGNABLE_JOBS: JobId[] = [
+  'Unassigned',
+  'Farmer',
+  'Woodcutter',
+  'Miner',
+  'Baker',
+  'Blacksmith',
+  'Merchant',
+  'Tavernkeeper',
+  'Apothecary',
+  'Weaver',
+  'Scholar',
+  'Guard',
+];
+
+export const COMMODITY_META: Record<CommodityId, { label: string; basePrice: number; startStock: number }> = {
+  grain: { label: 'Grain', basePrice: 3, startStock: 90 },
+  bread: { label: 'Bread', basePrice: 6, startStock: 65 },
+  timber: { label: 'Timber', basePrice: 4, startStock: 75 },
+  stone: { label: 'Stone', basePrice: 6, startStock: 40 },
+  iron: { label: 'Iron', basePrice: 11, startStock: 18 },
+  wool: { label: 'Wool', basePrice: 5, startStock: 26 },
+  cloth: { label: 'Cloth', basePrice: 10, startStock: 20 },
+  ale: { label: 'Ale', basePrice: 8, startStock: 24 },
+  herbs: { label: 'Herbs', basePrice: 9, startStock: 16 },
+};
+
+export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
+  manor: {
+    type: 'manor', label: 'Lord’s Manor', costGold: 0, costTimber: 0, costStone: 0, upkeep: 4,
+    capacity: 6, workerSlots: 0, width: 132, height: 88, preferredZone: 'hill',
+    summary: 'Seat of the ruling dynasty and treasury vault.', buildable: false,
+  },
+  cottage: {
+    type: 'cottage', label: 'Cottage', costGold: 32, costTimber: 14, costStone: 4, upkeep: 1,
+    capacity: 4, workerSlots: 0, width: 64, height: 52, preferredZone: 'village',
+    summary: 'Houses a family of up to 4; enables new births.', buildable: true,
+  },
+  farm: {
+    type: 'farm', label: 'Wheat Farm', costGold: 28, costTimber: 10, costStone: 2, upkeep: 1,
+    capacity: 0, workerSlots: 2, jobProvided: 'Farmer', width: 112, height: 76, preferredZone: 'farmland',
+    summary: 'Produces seasonal grain affected by weather.', buildable: true,
+  },
+  timber_mill: {
+    type: 'timber_mill', label: 'Timber Mill', costGold: 38, costTimber: 8, costStone: 6, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Woodcutter', width: 78, height: 58, preferredZone: 'forest',
+    summary: 'Steadies timber output for construction & winter.', buildable: true,
+  },
+  quarry: {
+    type: 'quarry', label: 'Quarry Yard', costGold: 48, costTimber: 16, costStone: 4, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Miner', width: 84, height: 60, preferredZone: 'hill',
+    summary: 'Extracts stone and iron ore deposits.', buildable: true,
+  },
+  bakery: {
+    type: 'bakery', label: 'Bakery', costGold: 45, costTimber: 14, costStone: 8, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Baker', width: 68, height: 56, preferredZone: 'village',
+    summary: 'Converts grain to bread; earns local tax profit.', buildable: true,
+  },
+  smithy: {
+    type: 'smithy', label: 'Blacksmith', costGold: 62, costTimber: 14, costStone: 14, upkeep: 3,
+    capacity: 0, workerSlots: 2, jobProvided: 'Blacksmith', width: 74, height: 58, preferredZone: 'village',
+    summary: 'Boosts guard combat power and village trade.', buildable: true,
+  },
+  market: {
+    type: 'market', label: 'Market Hall', costGold: 72, costTimber: 18, costStone: 12, upkeep: 3,
+    capacity: 0, workerSlots: 2, jobProvided: 'Merchant', width: 88, height: 62, preferredZone: 'village',
+    summary: 'Increases tariff income and stabilizes prices.', buildable: true,
+  },
+  tavern: {
+    type: 'tavern', label: 'Tavern & Inn', costGold: 68, costTimber: 20, costStone: 10, upkeep: 3,
+    capacity: 0, workerSlots: 2, jobProvided: 'Tavernkeeper', width: 80, height: 62, preferredZone: 'village',
+    summary: 'Brews ale; lowers villager stress and lifts morale.', buildable: true,
+  },
+  apothecary: {
+    type: 'apothecary', label: 'Apothecary', costGold: 60, costTimber: 12, costStone: 10, upkeep: 3,
+    capacity: 0, workerSlots: 1, jobProvided: 'Apothecary', width: 68, height: 56, preferredZone: 'village',
+    summary: 'Gathers herbs and halts deadly fever outbreaks.', buildable: true,
+  },
+  chapel: {
+    type: 'chapel', label: 'Chapel', costGold: 85, costTimber: 14, costStone: 20, upkeep: 2,
+    capacity: 0, workerSlots: 1, jobProvided: 'Scholar', width: 74, height: 70, preferredZone: 'village',
+    summary: 'Offers solace against grief, stress, and unrest.', buildable: true,
+  },
+  bank: {
+    type: 'bank', label: 'Charter Bank', costGold: 110, costTimber: 16, costStone: 24, upkeep: 4,
+    capacity: 0, workerSlots: 1, jobProvided: 'Merchant', width: 82, height: 64, preferredZone: 'village',
+    summary: 'Lowers loan interest rates and raises deposit yield.', buildable: true,
+  },
+  watchtower: {
+    type: 'watchtower', label: 'Watchtower', costGold: 56, costTimber: 16, costStone: 14, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Guard', width: 58, height: 68, preferredZone: 'hill',
+    summary: 'Early warning & defensive bastion against raiders.', buildable: true,
+  },
+  weaver: {
+    type: 'weaver', label: 'Weaver Loom', costGold: 42, costTimber: 12, costStone: 6, upkeep: 2,
+    capacity: 0, workerSlots: 1, jobProvided: 'Weaver', width: 68, height: 54, preferredZone: 'village',
+    summary: 'Turns wool into warm cloth protecting winter health.', buildable: true,
+  },
+};
+
+export const STORY_EVENTS: StoryEvent[] = [
+  {
+    id: 'autumn_feast',
+    title: 'The Harvest Lantern Feast',
+    speaker: 'Old Miller, Village Elder',
+    description:
+      'The granary smells of fresh rye and the families whisper fondly of a lantern supper on the cobbled green. Hosting it will empty part of the larder, yet tired backs and heavy hearts long for one warm night.',
+    artKey: 'feast',
+    choices: [
+      {
+        label: 'Sponsor a grand lantern feast',
+        effectText: '-45 Gold · -24 Grain · +18 Morale · -18 Stress',
+        goldDelta: -45, foodDelta: -24, herbsDelta: 0, moraleDelta: 18, stressDelta: -18, unrestDelta: -14, prestigeDelta: 25,
+        outcome: 'Lanterns glowed over the creek until midnight. Villagers sang the old Aldervale hymn and praised your generous hand.',
+      },
+      {
+        label: 'Share modest bread loaves',
+        effectText: '-12 Grain · +8 Morale · -6 Stress',
+        goldDelta: 0, foodDelta: -12, herbsDelta: 0, moraleDelta: 8, stressDelta: -6, unrestDelta: -5, prestigeDelta: 10,
+        outcome: 'A quiet supper warmed the square. The ledger stayed balanced and tempers eased.',
+      },
+      {
+        label: 'Cancel festivities and hoard stores',
+        effectText: '+10 Gold · -10 Morale · +12 Unrest',
+        goldDelta: 10, foodDelta: 0, herbsDelta: 0, moraleDelta: -10, stressDelta: 10, unrestDelta: 12, prestigeDelta: -8,
+        outcome: 'Shutters closed early with grim silence. Rumors linger that the Lord values silver above his folk.',
+      },
+    ],
+  },
+  {
+    id: 'merchant_caravan',
+    title: 'Crownbridge Merchant Caravan',
+    speaker: 'Master Halden, Guild Factor',
+    description:
+      'Six canvas wagons pause across the stone bridge bearing winter wool, apothecary tinctures, and iron tools from the southern shires. They seek a quick charter before dusk.',
+    artKey: 'caravan',
+    choices: [
+      {
+        label: 'Buy medicines & supplies at discount',
+        effectText: '-50 Gold · +14 Herbs · +15 Bread',
+        goldDelta: -50, foodDelta: 15, herbsDelta: 14, moraleDelta: 6, stressDelta: -4, unrestDelta: -4, prestigeDelta: 12,
+        outcome: 'The apothecary shelf is brimming and fresh loaves line the pantry before the cold sets in.',
+      },
+      {
+        label: 'Charge a hefty bridge toll',
+        effectText: '+65 Gold · -6 Morale · +6 Unrest',
+        goldDelta: 65, foodDelta: 0, herbsDelta: 0, moraleDelta: -6, stressDelta: 4, unrestDelta: 6, prestigeDelta: -5,
+        outcome: 'Silver filled the iron chest, though merchants swore they would bypass Aldervale next spring.',
+      },
+      {
+        label: 'Grant free market charter',
+        effectText: '+20 Gold · +12 Prestige · -8 Unrest',
+        goldDelta: 20, foodDelta: 0, herbsDelta: 4, moraleDelta: 10, stressDelta: -6, unrestDelta: -8, prestigeDelta: 18,
+        outcome: 'Word of your fair tariffs spreads down the river valley, brightening future trade.',
+      },
+    ],
+  },
+  {
+    id: 'winter_hearth',
+    title: 'The White Squall & Frost',
+    speaker: 'Watchman Garrick',
+    description:
+      'Heavy sleet buries the north lane before dusk. Several cottages report shivering children and empty woodpiles as the creek freezes around the arch stones.',
+    artKey: 'winter',
+    choices: [
+      {
+        label: 'Open the manor hearth to families',
+        effectText: '-30 Gold · -10 Bread · +16 Morale · -14 Stress',
+        goldDelta: -30, foodDelta: -10, herbsDelta: 0, moraleDelta: 16, stressDelta: -14, unrestDelta: -12, prestigeDelta: 22,
+        outcome: 'Children slept beside the manor hall fire while elders told tales of Aldervale’s founders.',
+      },
+      {
+        label: 'Pay guards for firewood patrols',
+        effectText: '-40 Gold · +8 Morale · -6 Stress',
+        goldDelta: -40, foodDelta: 0, herbsDelta: 0, moraleDelta: 8, stressDelta: -6, unrestDelta: -6, prestigeDelta: 8,
+        outcome: 'Timber bundles reached every door before midnight, keeping frostbite at bay.',
+      },
+      {
+        label: 'Enforce strict fuel rationing',
+        effectText: '+15 Gold · -12 Morale · +10 Unrest',
+        goldDelta: 15, foodDelta: 0, herbsDelta: 0, moraleDelta: -12, stressDelta: 14, unrestDelta: 10, prestigeDelta: -10,
+        outcome: 'The manor stayed warm, but coughs echoed across the lower cottages all night.',
+      },
+    ],
+  },
+  {
+    id: 'tax_collector_writ',
+    title: 'The Royal Exchequer’s Writ',
+    speaker: 'Courier from Highmarch',
+    description:
+      'A wax-sealed letter demands tribute toward the king’s southern roadwork. Refusing invites scrutiny, yet paying outright may strain the treasury.',
+    artKey: 'caravan',
+    choices: [
+      {
+        label: 'Pay the tribute in full',
+        effectText: '-70 Gold · +28 Prestige',
+        goldDelta: -70, foodDelta: 0, herbsDelta: 0, moraleDelta: 0, stressDelta: 4, unrestDelta: 0, prestigeDelta: 28,
+        outcome: 'Your seal earns favor at the high court, elevating House prestige.',
+      },
+      {
+        label: 'Send grain tithe instead of coin',
+        effectText: '-30 Bread · +10 Prestige',
+        goldDelta: 0, foodDelta: -30, herbsDelta: 0, moraleDelta: -4, stressDelta: 4, unrestDelta: 4, prestigeDelta: 10,
+        outcome: 'The courier grumbles as he loads the sacks, sparing your treasury crowns.',
+      },
+      {
+        label: 'Appeal for hardship exemption',
+        effectText: '-12 Prestige · -4 Unrest · +10 Morale',
+        goldDelta: 0, foodDelta: 0, herbsDelta: 0, moraleDelta: 10, stressDelta: -6, unrestDelta: -4, prestigeDelta: -12,
+        outcome: 'The villagers applaud your defiance of distant taxmen, though court scribes take note.',
+      },
+    ],
+  },
+];

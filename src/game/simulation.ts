@@ -1,0 +1,1643 @@
+import { soundEngine } from './audio';
+import {
+  BUILDING_BLUEPRINTS,
+  CHARTER_RANKS,
+  COMMODITY_META,
+  DAYS_PER_SEASON,
+  FEMALE_NAMES,
+  HAIR_COLORS,
+  HOUSE_SURNAMES,
+  JOB_DEFS,
+  MALE_NAMES,
+  PERSONALITY_TRAITS,
+  SEASONS,
+  SKIN_TONES,
+  STORY_EVENTS,
+  TUNIC_COLORS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from './data';
+import {
+  BankLoan,
+  Building,
+  BuildingType,
+  BuildPlot,
+  CommodityId,
+  CommodityState,
+  DiseaseType,
+  JobId,
+  LifeStage,
+  LordMember,
+  MentalState,
+  Raider,
+  Season,
+  Sex,
+  StoryChoice,
+  Villager,
+  WeatherType,
+  WorldState,
+} from './types';
+
+const SAVE_KEY = 'aldervale_manor_save_v1';
+
+let idCounter = 1;
+function uid(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${(idCounter++).toString(36)}`;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function pick<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function getLifeStage(age: number): LifeStage {
+  if (age < 12) return 'Child';
+  if (age < 18) return 'Youth';
+  if (age < 56) return 'Adult';
+  return 'Elder';
+}
+
+export function getMentalState(val: number): MentalState {
+  if (val >= 82) return 'Thriving';
+  if (val >= 60) return 'Content';
+  if (val >= 40) return 'Anxious';
+  if (val >= 20) return 'Melancholy';
+  return 'Broken';
+}
+
+export function addChronicle(
+  state: WorldState,
+  category: WorldState['chronicle'][0]['category'],
+  text: string
+) {
+  state.chronicle.unshift({
+    id: uid('chr'),
+    year: state.year,
+    season: state.season,
+    day: state.day,
+    category,
+    text,
+  });
+  if (state.chronicle.length > 70) {
+    state.chronicle.length = 70;
+  }
+}
+
+export function spawnFloatingText(
+  state: WorldState,
+  x: number,
+  y: number,
+  text: string,
+  color = '#f5d78e'
+) {
+  state.floatingTexts.push({
+    x,
+    y,
+    vy: -28,
+    text,
+    color,
+    life: 0,
+    maxLife: 1.5,
+  });
+}
+
+export function spawnParticles(
+  state: WorldState,
+  x: number,
+  y: number,
+  kind: WorldState['particles'][0]['kind'],
+  count: number,
+  color: string
+) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = kind === 'spark' || kind === 'blood' ? 28 + Math.random() * 55 : 10 + Math.random() * 24;
+    state.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - (kind === 'coin' || kind === 'heart' ? 25 : 8),
+      life: 0,
+      maxLife: kind === 'smoke' ? 2.4 + Math.random() * 1.2 : 0.55 + Math.random() * 0.45,
+      size: kind === 'smoke' ? 5 + Math.random() * 5 : 2.5 + Math.random() * 2.5,
+      color,
+      kind,
+    });
+  }
+}
+
+export function getLivingVillagers(state: WorldState): Villager[] {
+  return state.villagers.filter((v) => v.alive);
+}
+
+export function getHousingCapacity(state: WorldState): number {
+  return state.buildings.reduce((sum, b) => (b.built ? sum + b.capacity : sum), 0);
+}
+
+export function getVillageMorale(state: WorldState): number {
+  const living = getLivingVillagers(state);
+  if (living.length === 0) return 50;
+  const avg = living.reduce((s, v) => s + v.mentalHealth * 0.55 + v.loyalty * 0.45, 0) / living.length;
+  return Math.round(clamp(avg, 0, 100));
+}
+
+export function getTotalFood(state: WorldState): number {
+  return Math.round(state.commodities.grain.stock * 0.65 + state.commodities.bread.stock);
+}
+
+export function getGuardCount(state: WorldState): { guards: number; mercenaries: number; totalPower: number } {
+  const living = getLivingVillagers(state);
+  const smithyBonus = state.buildings.some((b) => b.built && b.type === 'smithy') ? 1.25 : 1;
+  let guards = 0;
+  let mercenaries = 0;
+  let totalPower = 0;
+  for (const v of living) {
+    if (v.job === 'Guard') {
+      guards++;
+      totalPower += v.combatSkill * smithyBonus;
+    } else if (v.job === 'Mercenary') {
+      mercenaries++;
+      totalPower += v.combatSkill * 1.35 * smithyBonus;
+    }
+  }
+  return { guards, mercenaries, totalPower: Math.round(totalPower) };
+}
+
+export function getEffectiveLoanRate(state: WorldState): number {
+  const hasBank = state.buildings.some((b) => b.built && b.type === 'bank');
+  const creditDiscount = ((state.creditRating - 550) / 300) * 0.04;
+  return clamp((hasBank ? 0.075 : 0.11) - creditDiscount, 0.045, 0.16);
+}
+
+export function getDepositYieldRate(state: WorldState): number {
+  const hasBank = state.buildings.some((b) => b.built && b.type === 'bank');
+  return hasBank ? 0.05 : 0.025;
+}
+
+function createVillager(
+  partial: Partial<Villager> & { surname: string; homeId: string; sex: Sex; age: number; year: number }
+): Villager {
+  const name = partial.name ?? pick(partial.sex === 'Male' ? MALE_NAMES : FEMALE_NAMES);
+  const lifeStage = getLifeStage(partial.age);
+  const job: JobId = lifeStage === 'Child' ? 'Child' : partial.job ?? 'Unassigned';
+  const def = JOB_DEFS[job];
+  const isMerc = job === 'Mercenary';
+  return {
+    id: partial.id ?? uid('vil'),
+    name,
+    surname: partial.surname,
+    sex: partial.sex,
+    age: partial.age,
+    birthYear: partial.year - Math.floor(partial.age),
+    lifeStage,
+    alive: true,
+    job,
+    skill: partial.skill ?? (lifeStage === 'Child' ? 1 : 2 + Math.floor(Math.random() * 3)),
+    skillXp: 0,
+    wage: def.baseWage,
+    wealth: partial.wealth ?? (lifeStage === 'Child' ? 0 : 8 + Math.floor(Math.random() * 16)),
+    trait: partial.trait ?? pick(PERSONALITY_TRAITS),
+    appearance: partial.appearance ?? {
+      skin: pick(SKIN_TONES),
+      hair: pick(HAIR_COLORS),
+      tunic: isMerc ? '#592c27' : job === 'Guard' ? '#3a4a5e' : pick(TUNIC_COLORS),
+      cloak: isMerc ? '#2d2320' : undefined,
+    },
+    hunger: partial.hunger ?? 74 + Math.random() * 20,
+    sleep: partial.sleep ?? 76 + Math.random() * 20,
+    stress: partial.stress ?? 14 + Math.random() * 16,
+    health: partial.health ?? 92 + Math.random() * 8,
+    mentalHealth: partial.mentalHealth ?? 68 + Math.random() * 20,
+    disease: partial.disease ?? 'Healthy',
+    diseaseDays: 0,
+    mentalState: 'Content',
+    loyalty: partial.loyalty ?? 62 + Math.random() * 18,
+    unpaidSeasons: 0,
+    homeId: partial.homeId,
+    workplaceId: partial.workplaceId,
+    spouseId: partial.spouseId,
+    fatherId: partial.fatherId,
+    motherId: partial.motherId,
+    childrenIds: partial.childrenIds ?? [],
+    combatSkill: partial.combatSkill ?? (isMerc ? 16 : job === 'Guard' ? 10 : 3),
+    isMercenary: isMerc,
+    attackCooldown: 0,
+    x: partial.x ?? 720 + (Math.random() - 0.5) * 140,
+    y: partial.y ?? 480 + (Math.random() - 0.5) * 90,
+    targetX: partial.x ?? 720,
+    targetY: partial.y ?? 480,
+    speed: 44 + Math.random() * 12,
+    facing: 1,
+    walkPhase: Math.random() * Math.PI * 2,
+    activity: 'Settling into the morning',
+    speechTimer: 0,
+    hitFlash: 0,
+    lastMemory: partial.lastMemory ?? 'Tending daily duties in Aldervale.',
+    chatHistory: [],
+  };
+}
+
+function makeBuilding(id: string, type: BuildingType, x: number, y: number, name?: string, ownerHouse?: string): Building {
+  const bp = BUILDING_BLUEPRINTS[type];
+  return {
+    id,
+    type,
+    name: name ?? bp.label,
+    x,
+    y,
+    width: bp.width,
+    height: bp.height,
+    level: 1,
+    built: true,
+    buildProgress: 100,
+    ownerHouse,
+    businessBalance: type === 'market' || type === 'tavern' || type === 'bakery' ? 28 : 10,
+    seasonalRevenue: 0,
+    seasonalExpenses: 0,
+    capacity: bp.capacity,
+    smokePhase: Math.random() * Math.PI * 2,
+    workerSlots: bp.workerSlots,
+    jobProvided: bp.jobProvided,
+    cropGrowth: type === 'farm' ? 0.45 : undefined,
+  };
+}
+
+export function createInitialState(): WorldState {
+  const commodities = {} as Record<CommodityId, CommodityState>;
+  (Object.keys(COMMODITY_META) as CommodityId[]).forEach((id) => {
+    const meta = COMMODITY_META[id];
+    commodities[id] = {
+      id,
+      label: meta.label,
+      stock: meta.startStock,
+      price: meta.basePrice,
+      basePrice: meta.basePrice,
+      trend: 0,
+      history: [meta.basePrice, meta.basePrice, meta.basePrice],
+    };
+  });
+
+  // Curated village layout matching our pastoral river-valley aesthetic
+  const manor = makeBuilding('bld_manor', 'manor', 1125, 215, 'Aldervale Manor', 'Alder');
+  const cottage1 = makeBuilding('bld_cot_1', 'cottage', 725, 405, 'Oakley Cottage', 'Oakley');
+  const cottage2 = makeBuilding('bld_cot_2', 'cottage', 885, 420, 'Hargrave House', 'Hargrave');
+  const cottage3 = makeBuilding('bld_cot_3', 'cottage', 695, 585, 'Briar Home', 'Briar');
+  const farm1 = makeBuilding('bld_farm_1', 'farm', 265, 360, 'Westbrook Wheatfield', 'Oakley');
+  const farm2 = makeBuilding('bld_farm_2', 'farm', 250, 560, 'Riverbend Rye', 'Briar');
+  const timberMill = makeBuilding('bld_mill', 'timber_mill', 260, 175, 'Northpine Sawmill', 'Blackwood');
+  const bakery = makeBuilding('bld_bakery', 'bakery', 790, 520, 'Warm Hearth Bakery', 'Miller');
+  const tavern = makeBuilding('bld_tavern', 'tavern', 965, 540, 'The Brass Lantern Inn', 'Hargrave');
+  const watchtower = makeBuilding('bld_tower', 'watchtower', 1020, 325, 'Eastgate Watchtower');
+  const chapel = makeBuilding('bld_chapel', 'chapel', 985, 240, 'St. Jude’s Chapel');
+
+  const buildings: Building[] = [
+    manor, cottage1, cottage2, cottage3, farm1, farm2, timberMill, bakery, tavern, watchtower, chapel,
+  ];
+
+  // Open build plots placed harmoniously across the valley
+  const plots: BuildPlot[] = [
+    { id: 'plot_1', x: 185, y: 720, zone: 'farmland' },
+    { id: 'plot_2', x: 380, y: 695, zone: 'farmland' },
+    { id: 'plot_3', x: 405, y: 245, zone: 'forest' },
+    { id: 'plot_4', x: 755, y: 265, zone: 'village' },
+    { id: 'plot_5', x: 640, y: 315, zone: 'village' },
+    { id: 'plot_6', x: 1125, y: 405, zone: 'hill' },
+    { id: 'plot_7', x: 1155, y: 530, zone: 'village' },
+    { id: 'plot_8', x: 1090, y: 645, zone: 'village' },
+    { id: 'plot_9', x: 860, y: 655, zone: 'village' },
+    { id: 'plot_10', x: 730, y: 720, zone: 'village' },
+    { id: 'plot_11', x: 1255, y: 345, zone: 'hill' },
+    { id: 'plot_12', x: 1275, y: 590, zone: 'village' },
+    { id: 'plot_13', x: 1275, y: 470, zone: 'village' },
+    { id: 'plot_14', x: 365, y: 455, zone: 'farmland' },
+  ];
+
+  // Founding families with real parent-child & spouse relationships
+  const v1 = createVillager({
+    id: 'v_rowan', name: 'Rowan', surname: 'Oakley', sex: 'Male', age: 34, year: 1242,
+    job: 'Farmer', homeId: cottage1.id, workplaceId: farm1.id, trait: 'Industrious',
+    x: 680, y: 430, spouseId: 'v_edith', childrenIds: ['v_hal'],
+  });
+  const v2 = createVillager({
+    id: 'v_edith', name: 'Edith', surname: 'Oakley', sex: 'Female', age: 31, year: 1242,
+    job: 'Baker', homeId: cottage1.id, workplaceId: bakery.id, trait: 'Kind',
+    x: 775, y: 515, spouseId: 'v_rowan', childrenIds: ['v_hal'],
+  });
+  const v3 = createVillager({
+    id: 'v_hal', name: 'Hal', surname: 'Oakley', sex: 'Male', age: 8, year: 1242,
+    job: 'Child', homeId: cottage1.id, fatherId: 'v_rowan', motherId: 'v_edith',
+    trait: 'Jovial', x: 735, y: 455,
+  });
+
+  const v4 = createVillager({
+    id: 'v_garrick', name: 'Garrick', surname: 'Hargrave', sex: 'Male', age: 38, year: 1242,
+    job: 'Guard', homeId: cottage2.id, workplaceId: watchtower.id, trait: 'Stoic',
+    combatSkill: 13, x: 960, y: 365, spouseId: 'v_mabel', childrenIds: ['v_clara'],
+  });
+  const v5 = createVillager({
+    id: 'v_mabel', name: 'Mabel', surname: 'Hargrave', sex: 'Female', age: 35, year: 1242,
+    job: 'Tavernkeeper', homeId: cottage2.id, workplaceId: tavern.id, trait: 'Jovial',
+    x: 940, y: 525, spouseId: 'v_garrick', childrenIds: ['v_clara'],
+  });
+  const v6 = createVillager({
+    id: 'v_clara', name: 'Clara', surname: 'Hargrave', sex: 'Female', age: 15, year: 1242,
+    job: 'Merchant', homeId: cottage2.id, fatherId: 'v_garrick', motherId: 'v_mabel',
+    trait: 'Ambitious', x: 870, y: 485,
+  });
+
+  const v7 = createVillager({
+    id: 'v_cedric', name: 'Cedric', surname: 'Briar', sex: 'Male', age: 42, year: 1242,
+    job: 'Farmer', homeId: cottage3.id, workplaceId: farm2.id, trait: 'Loyal',
+    x: 420, y: 560, spouseId: 'v_agnes', childrenIds: ['v_nora'],
+  });
+  const v8 = createVillager({
+    id: 'v_agnes', name: 'Agnes', surname: 'Briar', sex: 'Female', age: 39, year: 1242,
+    job: 'Apothecary', homeId: cottage3.id, workplaceId: chapel.id, trait: 'Devout',
+    x: 960, y: 295, spouseId: 'v_cedric', childrenIds: ['v_nora'],
+  });
+  const v9 = createVillager({
+    id: 'v_nora', name: 'Nora', surname: 'Briar', sex: 'Female', age: 20, year: 1242,
+    job: 'Weaver', homeId: cottage3.id, fatherId: 'v_cedric', motherId: 'v_agnes',
+    trait: 'Industrious', x: 710, y: 600,
+  });
+
+  const v10 = createVillager({
+    id: 'v_bram', name: 'Bram', surname: 'Blackwood', sex: 'Male', age: 29, year: 1242,
+    job: 'Woodcutter', homeId: cottage3.id, workplaceId: timberMill.id, trait: 'Stoic',
+    x: 345, y: 225,
+  });
+  const v11 = createVillager({
+    id: 'v_willem', name: 'Willem', surname: 'Miller', sex: 'Male', age: 58, year: 1242,
+    job: 'Scholar', homeId: cottage2.id, workplaceId: chapel.id, trait: 'Devout',
+    x: 990, y: 310, lastMemory: 'Remembers the frost of 1218 and the old bridge dedication.',
+  });
+  const v12 = createVillager({
+    id: 'v_doran', name: 'Doran', surname: 'Redstone', sex: 'Male', age: 26, year: 1242,
+    job: 'Miner', homeId: cottage1.id, trait: 'Bitter',
+    x: 1090, y: 280,
+  });
+
+  const lord: LordMember = {
+    id: 'lord_1',
+    name: 'Edmund Alder',
+    houseName: 'Alder',
+    sex: 'Male',
+    age: 34,
+    generation: 1,
+    title: 'Lord of Aldervale',
+    alive: true,
+    reignStartYear: 1242,
+    trait: 'Steward of the Realm',
+    spouseName: 'Lady Beatrice Alder',
+    heirName: 'Julian Alder',
+    heirAge: 10,
+    childrenCount: 2,
+    legacyNote: 'First hereditary holder of the river charter.',
+  };
+
+  const state: WorldState = {
+    version: 1,
+    screen: 'TITLE',
+    year: 1242,
+    season: 'Spring',
+    day: 1,
+    hour: 7.5,
+    totalDays: 1,
+    speed: 1,
+
+    weather: 'Clear',
+    temperatureC: 15,
+    soilMoisture: 72,
+
+    treasury: 240,
+    bankDeposit: 40,
+    creditRating: 660,
+    loans: [],
+    taxes: {
+      landTax: 10,
+      marketTariff: 8,
+      hearthTax: 3,
+      rationAllowance: 'Standard',
+    },
+
+    commodities,
+    seasonalTaxRevenue: 0,
+    seasonalWagesPaid: 0,
+    seasonalTradeNet: 0,
+    lastDecree: 'Spring Charter reaffirmed across the valley.',
+
+    unrest: 12,
+    prestige: 45,
+    rankIndex: 0,
+    festivalCooldown: 0,
+
+    lord,
+    dynastyHistory: [],
+
+    villagers: [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12],
+    buildings,
+    plots,
+    raiders: [],
+    raidWarningTimer: 0,
+    raidBannerText: '',
+
+    chronicle: [
+      {
+        id: 'chr_init_1',
+        year: 1242,
+        season: 'Spring',
+        day: 1,
+        category: 'lineage',
+        text: 'Lord Edmund Alder assumes stewardship of Aldervale Manor. Four founding families pledge fealty.',
+      },
+      {
+        id: 'chr_init_2',
+        year: 1242,
+        season: 'Spring',
+        day: 1,
+        category: 'weather',
+        text: 'Mild spring rains swell the creek and soften the Westbrook wheatfields.',
+      },
+    ],
+    activeEvent: null,
+    lastOutcome: null,
+
+    particles: [],
+    floatingTexts: [],
+    hitstopTimer: 0,
+    shakeIntensity: 0,
+
+    selectedVillagerId: null,
+    selectedPlotId: null,
+    buildModeType: null,
+    caravanTimer: 12,
+    totalBirths: 0,
+    totalDeaths: 0,
+    raidsRepelled: 0,
+    score: 100,
+  };
+
+  return state;
+}
+
+function chooseWeatherForSeason(season: Season): { weather: WeatherType; temp: number; moistureDelta: number } {
+  const r = Math.random();
+  if (season === 'Spring') {
+    if (r < 0.45) return { weather: 'Clear', temp: 15, moistureDelta: -2 };
+    if (r < 0.8) return { weather: 'Rain', temp: 11, moistureDelta: 14 };
+    return { weather: 'Overcast', temp: 13, moistureDelta: 3 };
+  }
+  if (season === 'Summer') {
+    if (r < 0.5) return { weather: 'Clear', temp: 24, moistureDelta: -6 };
+    if (r < 0.72) return { weather: 'Drought', temp: 31, moistureDelta: -14 };
+    if (r < 0.9) return { weather: 'Rain', temp: 19, moistureDelta: 12 };
+    return { weather: 'Storm', temp: 18, moistureDelta: 18 };
+  }
+  if (season === 'Autumn') {
+    if (r < 0.35) return { weather: 'Clear', temp: 12, moistureDelta: -3 };
+    if (r < 0.65) return { weather: 'Overcast', temp: 9, moistureDelta: 2 };
+    if (r < 0.88) return { weather: 'Rain', temp: 7, moistureDelta: 12 };
+    return { weather: 'Frost', temp: 2, moistureDelta: -4 };
+  }
+  // Winter
+  if (r < 0.4) return { weather: 'Snow', temp: -4, moistureDelta: 5 };
+  if (r < 0.75) return { weather: 'Frost', temp: -7, moistureDelta: -2 };
+  if (r < 0.92) return { weather: 'Overcast', temp: -1, moistureDelta: 1 };
+  return { weather: 'Storm', temp: -9, moistureDelta: 6 };
+}
+
+function getBuildingAnchor(state: WorldState, b?: Building): { x: number; y: number } {
+  if (!b) return { x: 830, y: 470 };
+  return {
+    x: b.x + (Math.random() - 0.5) * Math.min(48, b.width * 0.55),
+    y: b.y + b.height * 0.45 + (Math.random() - 0.5) * 18,
+  };
+}
+
+function findWorkplace(state: WorldState, v: Villager): Building | undefined {
+  const def = JOB_DEFS[v.job];
+  if (def.buildingType) {
+    const exact = state.buildings.find((b) => b.built && b.type === def.buildingType);
+    if (exact) return exact;
+  }
+  return state.buildings.find((b) => b.built && b.type === 'manor');
+}
+
+function assignDailyTarget(state: WorldState, v: Villager) {
+  // Raiders override normal schedules for guards
+  if (state.raiders.length > 0 && (v.job === 'Guard' || v.job === 'Mercenary')) {
+    let nearest = state.raiders[0];
+    let bestD = Infinity;
+    for (const r of state.raiders) {
+      const d = Math.hypot(r.x - v.x, r.y - v.y);
+      if (d < bestD) {
+        bestD = d;
+        nearest = r;
+      }
+    }
+    v.targetX = nearest.x;
+    v.targetY = nearest.y;
+    v.activity = `Defending against ${nearest.name}`;
+    return;
+  }
+
+  // Night sleep
+  if (state.hour >= 21 || state.hour < 6 || v.sleep < 22) {
+    const home = state.buildings.find((b) => b.id === v.homeId);
+    const p = getBuildingAnchor(state, home);
+    v.targetX = p.x;
+    v.targetY = p.y;
+    v.activity = v.disease !== 'Healthy' ? 'Resting in bed (sick)' : 'Sleeping at home';
+    return;
+  }
+
+  // Sick villagers seek chapel/apothecary or rest at home
+  if (v.disease === 'Plague' || v.disease === 'Fever') {
+    const apoth = state.buildings.find((b) => b.built && (b.type === 'apothecary' || b.type === 'chapel'));
+    const p = getBuildingAnchor(state, apoth);
+    v.targetX = p.x;
+    v.targetY = p.y;
+    v.activity = `Seeking cure for ${v.disease}`;
+    return;
+  }
+
+  // Guards patrol roads & bridge
+  if (v.job === 'Guard' || v.job === 'Mercenary') {
+    const patrols = [
+      { x: 525, y: 465, label: 'Guarding the stone bridge' },
+      { x: 1005, y: 345, label: 'Patrolling watchtower lane' },
+      { x: 865, y: 465, label: 'Walking the market green' },
+      { x: 1095, y: 265, label: 'Standing guard by the manor' },
+    ];
+    const p = pick(patrols);
+    v.targetX = p.x + (Math.random() - 0.5) * 35;
+    v.targetY = p.y + (Math.random() - 0.5) * 28;
+    v.activity = p.label;
+    return;
+  }
+
+  // Evening social / tavern / chapel
+  if (state.hour >= 17.5 || v.stress > 68) {
+    const social =
+      v.trait === 'Devout' || v.mentalHealth < 45
+        ? state.buildings.find((b) => b.built && b.type === 'chapel')
+        : state.buildings.find((b) => b.built && b.type === 'tavern');
+    const p = getBuildingAnchor(state, social);
+    v.targetX = p.x + (Math.random() - 0.5) * 32;
+    v.targetY = p.y + (Math.random() - 0.5) * 20;
+    v.activity = social?.type === 'chapel' ? 'Praying for peace of mind' : 'Unwinding at the tavern';
+    return;
+  }
+
+  // Daytime work or child play
+  if (v.lifeStage === 'Child') {
+    v.targetX = 760 + (Math.random() - 0.5) * 180;
+    v.targetY = 475 + (Math.random() - 0.5) * 120;
+    v.activity = 'Playing on the village green';
+    return;
+  }
+
+  const work = findWorkplace(state, v);
+  const p = getBuildingAnchor(state, work);
+  v.targetX = p.x;
+  v.targetY = p.y;
+  v.activity = `Working as ${JOB_DEFS[v.job].label}`;
+}
+
+function updateDynamicPrices(state: WorldState) {
+  (Object.keys(state.commodities) as CommodityId[]).forEach((id) => {
+    const c = state.commodities[id];
+    const prev = c.price;
+    const pop = Math.max(8, getLivingVillagers(state).length);
+    const targetStock = id === 'grain' || id === 'bread' ? pop * 5.5 : id === 'timber' ? pop * 4.5 : pop * 2.1;
+    const scarcity = clamp((targetStock - c.stock) / targetStock, -0.45, 0.9);
+    let weatherMult = 1;
+    if ((id === 'grain' || id === 'bread') && (state.weather === 'Drought' || state.season === 'Winter')) weatherMult = 1.24;
+    if (id === 'timber' && state.season === 'Winter') weatherMult = 1.2;
+    if (id === 'herbs' && getLivingVillagers(state).some((v) => v.disease !== 'Healthy')) weatherMult = 1.3;
+    const tariffMult = 1 + state.taxes.marketTariff * 0.004;
+    const noise = 0.94 + Math.random() * 0.12;
+    const nextPrice = Math.max(1, Math.round(c.basePrice * (1 + scarcity * 0.65) * weatherMult * tariffMult * noise));
+    c.trend = nextPrice - prev;
+    c.price = nextPrice;
+    c.history.push(nextPrice);
+    if (c.history.length > 10) c.history.shift();
+  });
+}
+
+function maybeTriggerRaid(state: WorldState) {
+  if (state.raiders.length > 0 || state.totalDays < 8) return;
+  const chance = state.year >= 2 ? 0.11 : 0.065;
+  if (Math.random() > chance) return;
+
+  const isWolves = state.season === 'Winter' && Math.random() < 0.55;
+  const count = Math.min(5, 1 + Math.floor((state.year + state.rankIndex) * 0.65));
+  for (let i = 0; i < count; i++) {
+    const startX = i % 2 === 0 ? 42 : 1435;
+    const startY = 390 + Math.random() * 140;
+    state.raiders.push({
+      id: uid('raid'),
+      name: isWolves ? `Dire Wolf` : `Outlaw ${pick(['Vane', 'Rook', 'Crow', 'Brute', 'Scythe'])}`,
+      kind: isWolves ? 'Wolf' : 'Bandit',
+      x: startX,
+      y: startY,
+      hp: isWolves ? 42 : 64 + state.year * 5,
+      maxHp: isWolves ? 42 : 64 + state.year * 5,
+      damage: isWolves ? 7 : 10 + Math.floor(state.year * 0.8),
+      speed: isWolves ? 56 : 44,
+      attackCooldown: 0,
+      hitFlash: 0,
+      walkPhase: Math.random() * 6,
+    });
+  }
+  state.raidWarningTimer = 10;
+  state.raidBannerText = isWolves
+    ? `${count} hungry wolves spotted approaching from the woods!`
+    : `Bandit raid! ${count} outlaws crossing toward Aldervale!`;
+  addChronicle(state, 'combat', state.raidBannerText);
+  soundEngine.playHorn();
+}
+
+function processNewDay(state: WorldState) {
+  state.day++;
+  state.totalDays++;
+  if (state.festivalCooldown > 0) state.festivalCooldown--;
+
+  // Weather update
+  if (Math.random() < 0.45) {
+    const w = chooseWeatherForSeason(state.season);
+    state.weather = w.weather;
+    state.temperatureC = w.temp + Math.round((Math.random() - 0.5) * 4);
+    state.soilMoisture = clamp(state.soilMoisture + w.moistureDelta, 10, 100);
+  }
+
+  // Farm crop growth
+  const moistureFactor = state.soilMoisture > 30 ? 1 : 0.45;
+  const seasonGrowth = state.season === 'Winter' ? 0 : state.season === 'Spring' ? 0.14 : state.season === 'Summer' ? 0.16 : 0.08;
+  for (const b of state.buildings) {
+    if (b.built && b.type === 'farm') {
+      b.cropGrowth = clamp((b.cropGrowth ?? 0) + seasonGrowth * moistureFactor, 0, 1);
+    }
+  }
+
+  const living = getLivingVillagers(state);
+  const rationMult = state.taxes.rationAllowance === 'Generous' ? 1.25 : state.taxes.rationAllowance === 'Scant' ? 0.72 : 1;
+  const hasApothecary = state.buildings.some((b) => b.built && b.type === 'apothecary');
+  const hasTavern = state.buildings.some((b) => b.built && b.type === 'tavern');
+  const hasChapel = state.buildings.some((b) => b.built && b.type === 'chapel');
+  const hasWeaver = state.buildings.some((b) => b.built && b.type === 'weaver');
+
+  // Daily production from workers
+  for (const v of living) {
+    if (v.lifeStage === 'Child' || v.disease === 'Plague') continue;
+    const eff = clamp((v.skill * 0.12 + 0.72) * (v.sleep > 25 ? 1 : 0.65) * (v.hunger > 25 ? 1 : 0.65), 0.35, 2.2);
+    const work = findWorkplace(state, v);
+
+    if (v.job === 'Farmer') {
+      const wFactor = state.weather === 'Drought' ? 0.45 : state.weather === 'Storm' ? 0.6 : state.season === 'Winter' ? 0.15 : 1.15;
+      const amt = 1.9 * eff * wFactor;
+      state.commodities.grain.stock += amt;
+      if (work) work.seasonalRevenue += amt * state.commodities.grain.price * 0.4;
+    } else if (v.job === 'Woodcutter') {
+      const amt = 1.55 * eff * (state.weather === 'Storm' ? 0.6 : 1);
+      state.commodities.timber.stock += amt;
+      if (work) work.seasonalRevenue += amt * state.commodities.timber.price * 0.4;
+    } else if (v.job === 'Miner') {
+      state.commodities.stone.stock += 1.0 * eff;
+      state.commodities.iron.stock += 0.35 * eff;
+    } else if (v.job === 'Baker') {
+      if (state.commodities.grain.stock >= 1.5) {
+        state.commodities.grain.stock -= 1.5;
+        state.commodities.bread.stock += 2.2 * eff;
+        if (work) work.seasonalRevenue += 2.2 * eff * state.commodities.bread.price * 0.45;
+      }
+    } else if (v.job === 'Blacksmith') {
+      if (state.commodities.iron.stock >= 0.4) {
+        state.commodities.iron.stock -= 0.4;
+        const earn = 3.2 * eff;
+        state.treasury += earn * 0.35;
+        if (work) work.seasonalRevenue += earn;
+      }
+    } else if (v.job === 'Merchant') {
+      const earn = 2.8 * eff * (1 + state.taxes.marketTariff * 0.015);
+      state.treasury += earn * 0.45;
+      state.seasonalTaxRevenue += earn * 0.45;
+      if (work) work.seasonalRevenue += earn;
+    } else if (v.job === 'Tavernkeeper') {
+      if (state.commodities.grain.stock >= 0.5) {
+        state.commodities.grain.stock -= 0.5;
+        state.commodities.ale.stock += 1.1 * eff;
+      }
+      if (work) work.seasonalRevenue += 2.4 * eff;
+    } else if (v.job === 'Apothecary') {
+      state.commodities.herbs.stock += 0.8 * eff;
+    } else if (v.job === 'Weaver') {
+      state.commodities.wool.stock += 0.5 * eff;
+      if (state.commodities.wool.stock >= 0.8) {
+        state.commodities.wool.stock -= 0.6;
+        state.commodities.cloth.stock += 0.7 * eff;
+      }
+    } else if (v.job === 'Scholar') {
+      state.prestige = clamp(state.prestige + 0.5 * eff, 0, 1000);
+      state.unrest = clamp(state.unrest - 0.35 * eff, 0, 100);
+    }
+
+    // Skill growth
+    v.skillXp += 0.16;
+    if (v.skillXp >= 2.2 && v.skill < 10) {
+      v.skill++;
+      v.skillXp = 0;
+    }
+  }
+
+  // Daily food consumption & real-life needs
+  const taxStress = Math.max(0, (state.taxes.landTax - 12) * 0.4 + (state.taxes.hearthTax - 4) * 0.8);
+  const coldStress = state.season === 'Winter' && !hasWeaver ? 4.5 : state.weather === 'Storm' ? 3 : 0;
+
+  for (const v of living) {
+    // Eating
+    const needFood = (v.lifeStage === 'Child' ? 0.55 : 0.88) * rationMult;
+    if (state.commodities.bread.stock >= needFood) {
+      state.commodities.bread.stock -= needFood;
+      v.hunger = clamp(v.hunger + 16 * rationMult, 0, 100);
+    } else if (state.commodities.grain.stock >= needFood) {
+      state.commodities.grain.stock -= needFood;
+      v.hunger = clamp(v.hunger + 9 * rationMult, 0, 100);
+    } else {
+      v.hunger = clamp(v.hunger - 14, 0, 100);
+    }
+
+    // Winter firewood heating
+    if (state.season === 'Winter' && state.commodities.timber.stock >= 0.25) {
+      state.commodities.timber.stock -= 0.25;
+    }
+
+    // Stress management
+    let stressChange = taxStress * 0.65 + coldStress * 0.6 - 0.6;
+    if (v.hunger < 35) stressChange += 6;
+    if (v.sleep < 35) stressChange += 5;
+    if (v.disease !== 'Healthy') stressChange += 5;
+    if (hasTavern && state.commodities.ale.stock > 1) {
+      stressChange -= 2.2;
+      state.commodities.ale.stock = Math.max(0, state.commodities.ale.stock - 0.08);
+    }
+    if (hasChapel) stressChange -= 1.4;
+    if (v.trait === 'Anxious') stressChange += 1.2;
+    if (v.trait === 'Stoic') stressChange -= 1.0;
+    v.stress = clamp(v.stress + stressChange, 0, 100);
+
+    // Mental health
+    let mDelta = 0;
+    if (v.stress < 35 && v.hunger > 60) mDelta += 1.6;
+    if (v.stress > 68) mDelta -= 2.8;
+    if (v.hunger < 30) mDelta -= 3.5;
+    if (v.disease !== 'Healthy') mDelta -= 2.0;
+    if (state.taxes.rationAllowance === 'Generous') mDelta += 1.4;
+    if (state.taxes.rationAllowance === 'Scant') mDelta -= 1.8;
+    v.mentalHealth = clamp(v.mentalHealth + mDelta, 0, 100);
+    v.mentalState = getMentalState(v.mentalHealth);
+
+    // Loyalty shift
+    const lDelta = (v.mentalHealth > 60 ? 0.5 : -0.7) + (state.taxes.landTax > 18 ? -1.1 : state.taxes.landTax < 10 ? 0.6 : 0);
+    v.loyalty = clamp(v.loyalty + lDelta, 0, 100);
+
+    // Disease onset & recovery
+    if (v.disease === 'Healthy') {
+      let sickChance = 0.004;
+      if (state.season === 'Winter') sickChance += 0.012;
+      if (v.hunger < 35) sickChance += 0.025;
+      if (v.sleep < 30) sickChance += 0.02;
+      if (state.weather === 'Storm' || state.weather === 'Frost') sickChance += 0.008;
+      if (hasApothecary) sickChance *= 0.6;
+      if (state.commodities.cloth.stock > 10 && state.season === 'Winter') sickChance *= 0.65;
+      if (Math.random() < sickChance) {
+        const d: DiseaseType =
+          state.season === 'Winter' ? (Math.random() < 0.7 ? 'Cold' : 'Fever') : Math.random() < 0.14 ? 'Plague' : Math.random() < 0.55 ? 'Cold' : 'Fever';
+        v.disease = d;
+        v.diseaseDays = 0;
+        addChronicle(state, 'health', `${v.name} ${v.surname} fell ill with ${d}.`);
+        v.speechBubble = `Feeling rough... (${d})`;
+        v.speechTimer = 4.5;
+      }
+    } else {
+      v.diseaseDays++;
+      const dmg = v.disease === 'Plague' ? 7 : v.disease === 'Fever' ? 3.5 : v.disease === 'Injured' ? 2.5 : 1.5;
+      const heal = v.hunger > 55 && v.sleep > 50 ? 2.8 : 0.8;
+      if (hasApothecary && state.commodities.herbs.stock >= 0.4) {
+        state.commodities.herbs.stock -= 0.4;
+        v.health = clamp(v.health + 5.5 - dmg * 0.45, 0, 100);
+        if (v.diseaseDays >= 2) {
+          v.disease = 'Healthy';
+          v.diseaseDays = 0;
+          addChronicle(state, 'health', `${v.name} ${v.surname} recovered with apothecary care.`);
+        }
+      } else {
+        v.health = clamp(v.health + heal - dmg, 0, 100);
+        if (v.disease !== 'Plague' && v.diseaseDays >= 4 && v.health > 50) {
+          v.disease = 'Healthy';
+          v.diseaseDays = 0;
+        }
+      }
+    }
+
+    // Starvation damage
+    if (v.hunger <= 5) {
+      v.health = clamp(v.health - 7, 0, 100);
+    } else if (v.disease === 'Healthy' && v.hunger > 65) {
+      v.health = clamp(v.health + 2.5, 0, 100);
+    }
+
+    // Speech bubbles from living state
+    if (v.speechTimer <= 0 && Math.random() < 0.08) {
+      if (v.hunger < 30) v.speechBubble = 'Our pantry is bare...';
+      else if (v.sleep < 30) v.speechBubble = 'Scarcely slept a wink.';
+      else if (v.disease !== 'Healthy') v.speechBubble = `Wish I had willow bark.`;
+      else if (v.stress > 70) v.speechBubble = 'These taxes weigh heavy.';
+      else if (state.weather === 'Rain') v.speechBubble = 'Good rain for the wheat.';
+      else if (state.weather === 'Snow') v.speechBubble = 'Mind the frost by the creek.';
+      else if (v.mentalHealth > 80) v.speechBubble = 'Fine day in Aldervale!';
+      if (v.speechBubble) v.speechTimer = 4.2;
+    }
+
+    // Check death
+    if (v.health <= 0) {
+      handleVillagerDeath(state, v, v.hunger <= 5 ? 'Starvation' : v.disease !== 'Healthy' ? v.disease : 'Hardship');
+    }
+  }
+
+  // Update unrest
+  const morale = getVillageMorale(state);
+  const targetUnrest = clamp(100 - morale - (hasChapel ? 8 : 0) + (state.loans.some((l) => l.missedPayments > 0) ? 16 : 0), 0, 100);
+  state.unrest = clamp(state.unrest + (targetUnrest - state.unrest) * 0.14, 0, 100);
+
+  // Maybe trigger bandit/wolf raid
+  maybeTriggerRaid(state);
+
+  // Advance season
+  if (state.day > DAYS_PER_SEASON) {
+    state.day = 1;
+    processNewSeason(state);
+  }
+}
+
+function handleVillagerDeath(state: WorldState, v: Villager, cause: string) {
+  if (!v.alive) return;
+  v.alive = false;
+  v.deathYear = state.year;
+  v.deathCause = cause;
+  v.health = 0;
+  state.totalDeaths++;
+  addChronicle(state, 'lineage', `${v.name} ${v.surname} (age ${Math.floor(v.age)}) passed away from ${cause}.`);
+  soundEngine.playBell();
+
+  // Grief hits spouse and children
+  for (const other of state.villagers) {
+    if (!other.alive) continue;
+    if (other.id === v.spouseId || other.fatherId === v.id || other.motherId === v.id || other.childrenIds.includes(v.id)) {
+      other.mentalHealth = clamp(other.mentalHealth - 22, 0, 100);
+      other.stress = clamp(other.stress + 20, 0, 100);
+      other.lastMemory = `Mourning the loss of ${v.name} ${v.surname} (${cause}).`;
+      if (other.id === v.spouseId) other.spouseId = undefined;
+    }
+  }
+  if (state.selectedVillagerId === v.id) {
+    state.selectedVillagerId = null;
+  }
+}
+
+function processNewSeason(state: WorldState) {
+  const sIdx = SEASONS.indexOf(state.season);
+  const nextSeason = SEASONS[(sIdx + 1) % 4];
+  const newYear = nextSeason === 'Spring';
+  state.season = nextSeason;
+  if (newYear) {
+    state.year++;
+    processNewYear(state);
+  }
+
+  // Seasonal taxes collected
+  const living = getLivingVillagers(state);
+  const workers = living.filter((v) => v.lifeStage !== 'Child');
+  const cottages = state.buildings.filter((b) => b.built && b.type === 'cottage').length;
+  const landRev = Math.round(workers.length * (state.taxes.landTax * 0.48));
+  const tariffRev = Math.round((state.buildings.filter((b) => b.built && (b.type === 'market' || b.type === 'bakery' || b.type === 'tavern')).length * 10 + 8) * (state.taxes.marketTariff / 10));
+  const hearthRev = cottages * state.taxes.hearthTax;
+  const totalTax = landRev + tariffRev + hearthRev;
+  state.treasury += totalTax;
+  state.seasonalTaxRevenue = totalTax;
+
+  // Wages paid (including mercenaries!)
+  let totalWages = 0;
+  for (const v of living) {
+    if (v.lifeStage === 'Child') continue;
+    const wage = v.job === 'Mercenary' ? JOB_DEFS.Mercenary.baseWage : Math.round(JOB_DEFS[v.job].baseWage * 0.55);
+    if (state.treasury >= wage) {
+      state.treasury -= wage;
+      v.wealth += wage;
+      v.unpaidSeasons = 0;
+      totalWages += wage;
+    } else {
+      v.unpaidSeasons++;
+      v.loyalty = clamp(v.loyalty - (v.isMercenary ? 25 : 10), 0, 100);
+      v.stress = clamp(v.stress + 14, 0, 100);
+      if (v.isMercenary && v.unpaidSeasons >= 1) {
+        addChronicle(state, 'combat', `Mercenary ${v.name} ${v.surname} deserted Aldervale due to unpaid wages!`);
+        v.alive = false;
+        v.deathCause = 'Deserted';
+      }
+    }
+  }
+  state.seasonalWagesPaid = totalWages;
+
+  // Building upkeep
+  const upkeep = state.buildings.reduce((sum, b) => sum + (b.built ? BUILDING_BLUEPRINTS[b.type].upkeep : 0), 0);
+  state.treasury = Math.max(-200, state.treasury - upkeep);
+
+  // Bank deposit yield
+  if (state.bankDeposit > 0) {
+    const yieldAmt = Math.round(state.bankDeposit * getDepositYieldRate(state));
+    state.bankDeposit += yieldAmt;
+    addChronicle(state, 'economy', `Royal Charter Bank credited +${yieldAmt} crowns interest on your reserves.`);
+  }
+
+  // Bank loans interest & installment
+  for (let i = state.loans.length - 1; i >= 0; i--) {
+    const loan = state.loans[i];
+    const interest = Math.round(loan.remaining * loan.interestRatePerSeason);
+    loan.remaining += interest;
+    loan.seasonsRemaining--;
+    const due = loan.seasonsRemaining <= 0 ? loan.remaining : Math.ceil(loan.remaining / Math.max(1, loan.seasonsRemaining));
+    if (state.treasury >= due) {
+      state.treasury -= due;
+      loan.remaining -= due;
+      state.creditRating = clamp(state.creditRating + 14, 300, 850);
+      addChronicle(state, 'economy', `Paid ${due} crowns toward ${loan.lender} loan.`);
+    } else {
+      loan.missedPayments++;
+      state.creditRating = clamp(state.creditRating - 35, 300, 850);
+      state.unrest = clamp(state.unrest + 8, 0, 100);
+      addChronicle(state, 'economy', `Missed payment of ${due} crowns to ${loan.lender}! Credit rating fell.`);
+    }
+    if (loan.remaining <= 0) {
+      addChronicle(state, 'economy', `Loan from ${loan.lender} repaid in full.`);
+      state.loans.splice(i, 1);
+      state.prestige = clamp(state.prestige + 10, 0, 1000);
+    }
+  }
+
+  // Update economy market prices
+  updateDynamicPrices(state);
+
+  // Seasonal weather shift
+  const w = chooseWeatherForSeason(state.season);
+  state.weather = w.weather;
+  state.temperatureC = w.temp;
+  state.soilMoisture = clamp(state.soilMoisture + w.moistureDelta, 15, 100);
+
+  // Courtship & Marriage & Births
+  handleLineageEvents(state);
+
+  // Check Charter Rank progression
+  const pop = getLivingVillagers(state).length;
+  for (let r = CHARTER_RANKS.length - 1; r > state.rankIndex; r--) {
+    const tier = CHARTER_RANKS[r];
+    if (state.prestige >= tier.prestigeRequired && pop >= tier.popRequired) {
+      state.rankIndex = r;
+      state.lord.title = `Lord of ${tier.name}`;
+      state.prestige = clamp(state.prestige + 30, 0, 1000);
+      addChronicle(state, 'story', `Aldervale has been elevated to ${tier.name} by royal charter!`);
+      soundEngine.playBell();
+      break;
+    }
+  }
+
+  addChronicle(
+    state,
+    'economy',
+    `${state.season} ${state.year}: Collected ${totalTax}c taxes, paid ${totalWages}c wages & ${upkeep}c upkeep.`
+  );
+  soundEngine.playBell();
+
+  // Seasonal story event trigger (every 2 seasons roughly)
+  if (!state.activeEvent && Math.random() < 0.62) {
+    const ev =
+      state.season === 'Autumn'
+        ? STORY_EVENTS[0]
+        : state.season === 'Winter'
+          ? STORY_EVENTS[2]
+          : pick(STORY_EVENTS);
+    state.activeEvent = { ...ev, id: uid('ev') };
+    state.speed = 0;
+  }
+
+  // Check bankruptcy / rebellion game over
+  if (state.treasury < -180 && state.unrest >= 92) {
+    state.screen = 'GAME_OVER';
+    state.gameOverReason = 'Treasury bankruptcy and peasant revolt forced House Alder from the manor.';
+  } else if (getLivingVillagers(state).length === 0) {
+    state.screen = 'GAME_OVER';
+    state.gameOverReason = 'Aldervale fell silent after the last villager perished.';
+  }
+
+  state.score = Math.round(
+    state.prestige * 3 + getLivingVillagers(state).length * 25 + state.treasury + state.bankDeposit + state.year * 15 - state.year * 0 - state.loans.reduce((s, l) => s + l.remaining * 0.5, 0)
+  );
+  saveGame(state);
+}
+
+function handleLineageEvents(state: WorldState) {
+  const living = getLivingVillagers(state);
+  const singlesM = living.filter((v) => v.lifeStage === 'Adult' && v.sex === 'Male' && !v.spouseId);
+  const singlesF = living.filter((v) => v.lifeStage === 'Adult' && v.sex === 'Female' && !v.spouseId);
+  if (singlesM.length > 0 && singlesF.length > 0 && Math.random() < 0.45) {
+    const m = singlesM[0];
+    const f = singlesF[0];
+    m.spouseId = f.id;
+    f.spouseId = m.id;
+    f.surname = m.surname;
+    f.homeId = m.homeId;
+    m.mentalHealth = clamp(m.mentalHealth + 18, 0, 100);
+    f.mentalHealth = clamp(f.mentalHealth + 18, 0, 100);
+    addChronicle(state, 'lineage', `${m.name} and ${f.name} wed at St. Jude’s Chapel (House ${m.surname}).`);
+  }
+
+  // Childbirth when housing space exists
+  const cap = getHousingCapacity(state);
+  if (living.length < cap) {
+    const mothers = living.filter((v) => v.sex === 'Female' && v.age >= 19 && v.age <= 42 && v.spouseId && v.hunger > 45);
+    if (mothers.length > 0 && Math.random() < 0.42) {
+      const mom = pick(mothers);
+      const dad = living.find((v) => v.id === mom.spouseId);
+      const babySex: Sex = Math.random() < 0.5 ? 'Male' : 'Female';
+      const baby = createVillager({
+        surname: mom.surname,
+        sex: babySex,
+        age: 0,
+        year: state.year,
+        homeId: mom.homeId,
+        fatherId: dad?.id,
+        motherId: mom.id,
+        x: mom.x + 12,
+        y: mom.y + 8,
+        lastMemory: `Born in ${state.season} ${state.year} to ${mom.name} and ${dad?.name ?? 'House ' + mom.surname}.`,
+      });
+      state.villagers.push(baby);
+      mom.childrenIds.push(baby.id);
+      dad?.childrenIds.push(baby.id);
+      mom.mentalHealth = clamp(mom.mentalHealth + 15, 0, 100);
+      state.totalBirths++;
+      state.prestige = clamp(state.prestige + 6, 0, 1000);
+      addChronicle(state, 'lineage', `A child was born! Welcome ${baby.name} ${baby.surname} to the village.`);
+      spawnParticles(state, mom.x, mom.y - 16, 'heart', 5, '#e87a7a');
+    }
+  }
+}
+
+function processNewYear(state: WorldState) {
+  // Age all villagers
+  for (const v of state.villagers) {
+    if (!v.alive) continue;
+    v.age += 1;
+    const prevStage = v.lifeStage;
+    v.lifeStage = getLifeStage(v.age);
+    if (prevStage === 'Child' && v.lifeStage === 'Youth') {
+      v.job = 'Unassigned';
+      v.wage = JOB_DEFS.Unassigned.baseWage;
+      addChronicle(state, 'lineage', `${v.name} ${v.surname} came of age and can now take up a trade.`);
+    }
+    // Natural old age passing
+    if (v.age >= 66) {
+      const mort = (v.age - 64) * 0.085;
+      if (Math.random() < mort) {
+        handleVillagerDeath(state, v, 'Old age');
+      }
+    }
+  }
+
+  // Age Lord & Heir succession
+  state.lord.age += 1;
+  if (state.lord.heirAge !== undefined) {
+    state.lord.heirAge += 1;
+  }
+  if (state.lord.age >= 68 && Math.random() < (state.lord.age - 65) * 0.14) {
+    const pastLord: LordMember = {
+      ...state.lord,
+      alive: false,
+      reignEndYear: state.year,
+      causeOfDeath: 'Natural causes',
+    };
+    state.dynastyHistory.unshift(pastLord);
+
+    const newGen = pastLord.generation + 1;
+    const heirName = pastLord.heirName ?? `${pick(MALE_NAMES)} ${pastLord.houseName}`;
+    const heirAge = clamp(pastLord.heirAge ?? 24, 18, 46);
+    state.lord = {
+      id: uid('lord'),
+      name: heirName,
+      houseName: pastLord.houseName,
+      sex: 'Male',
+      age: heirAge,
+      generation: newGen,
+      title: pastLord.title,
+      alive: true,
+      reignStartYear: state.year,
+      trait: pick(['Just Magistrate', 'Thrifty Steward', 'Gallant Warden', 'Beloved Patron']),
+      spouseName: `Lady ${pick(FEMALE_NAMES)} ${pastLord.houseName}`,
+      heirName: `${pick(MALE_NAMES)} ${pastLord.houseName}`,
+      heirAge: Math.max(1, heirAge - 22),
+      childrenCount: 1,
+      legacyNote: `Succeeded ${pastLord.name} in ${state.year}.`,
+    };
+    state.prestige = clamp(state.prestige + 25, 0, 1000);
+    addChronicle(
+      state,
+      'lineage',
+      `${pastLord.name} passed peacefully at age ${pastLord.age}. ${heirName} ascends as Generation ${newGen} ruler!`
+    );
+    soundEngine.playBell();
+  }
+}
+
+export function tickSimulation(state: WorldState, rawDt: number) {
+  const dt = Math.min(rawDt, 0.05);
+
+  // Decay visual timers even if paused
+  if (state.shakeIntensity > 0) state.shakeIntensity = Math.max(0, state.shakeIntensity - dt * 18);
+  if (state.raidWarningTimer > 0) state.raidWarningTimer = Math.max(0, state.raidWarningTimer - dt);
+
+  // Update floating texts & particles
+  for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+    const f = state.floatingTexts[i];
+    f.life += dt;
+    f.y += f.vy * dt;
+    if (f.life >= f.maxLife) state.floatingTexts.splice(i, 1);
+  }
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const p = state.particles[i];
+    p.life += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.kind === 'smoke') p.size += dt * 4;
+    if (p.life >= p.maxLife) state.particles.splice(i, 1);
+  }
+
+  // Chimney smoke on buildings
+  for (const b of state.buildings) {
+    if (!b.built) continue;
+    b.smokePhase += dt;
+    if (
+      (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor') &&
+      Math.random() < dt * 1.15
+    ) {
+      state.particles.push({
+        x: b.x + b.width * 0.24,
+        y: b.y - b.height * 0.48,
+        vx: 7 + Math.random() * 8,
+        vy: -14 - Math.random() * 10,
+        life: 0,
+        maxLife: 2.3 + Math.random() * 1.1,
+        size: 3.5 + Math.random() * 2.5,
+        color: 'rgba(232, 224, 212, 0.42)',
+        kind: 'smoke',
+      });
+    }
+  }
+
+  // Hitstop freeze during heavy combat impacts
+  if (state.hitstopTimer > 0) {
+    state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
+    return;
+  }
+
+  if (state.screen !== 'PLAYING' || state.speed === 0) return;
+
+  const simDt = dt * state.speed;
+  // 1 game hour ≈ 1.55 real seconds at 1x speed (smooth, watchable daily life!)
+  state.hour += simDt * 0.65;
+  if (state.hour >= 24) {
+    state.hour -= 24;
+    processNewDay(state);
+  }
+
+  // Villager movement, sleep recovery & speech decay
+  const living = getLivingVillagers(state);
+  for (const v of living) {
+    if (v.speechTimer > 0) {
+      v.speechTimer -= dt;
+      if (v.speechTimer <= 0) v.speechBubble = undefined;
+    }
+    if (v.hitFlash > 0) v.hitFlash = Math.max(0, v.hitFlash - dt * 5);
+    if (v.attackCooldown > 0) v.attackCooldown -= simDt;
+
+    // Sleep drain/restore
+    if (state.hour >= 21.5 || state.hour < 5.5) {
+      v.sleep = clamp(v.sleep + simDt * 6.5, 0, 100);
+    } else {
+      v.sleep = clamp(v.sleep - simDt * 1.1, 0, 100);
+    }
+
+    const dx = v.targetX - v.x;
+    const dy = v.targetY - v.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 6) {
+      const moveSpeed = v.speed * (v.disease !== 'Healthy' ? 0.6 : 1) * (v.sleep < 20 ? 0.7 : 1) * (state.raiders.length > 0 && (v.job === 'Guard' || v.job === 'Mercenary') ? 1.55 : 1);
+      const step = Math.min(dist, moveSpeed * simDt);
+      v.x += (dx / dist) * step;
+      v.y += (dy / dist) * step;
+      v.facing = dx >= 0 ? 1 : -1;
+      v.walkPhase += simDt * 6.5;
+    } else if (Math.random() < simDt * 0.35 || (state.raiders.length > 0 && (v.job === 'Guard' || v.job === 'Mercenary'))) {
+      assignDailyTarget(state, v);
+    }
+
+    v.x = clamp(v.x, 32, WORLD_WIDTH - 32);
+    v.y = clamp(v.y, 60, WORLD_HEIGHT - 40);
+  }
+
+  // Combat loop when raiders are present
+  if (state.raiders.length > 0) {
+    const defenders = living.filter((v) => v.job === 'Guard' || v.job === 'Mercenary');
+    for (let i = state.raiders.length - 1; i >= 0; i--) {
+      const r = state.raiders[i];
+      if (r.hitFlash > 0) r.hitFlash = Math.max(0, r.hitFlash - dt * 5);
+      if (r.attackCooldown > 0) r.attackCooldown -= simDt;
+
+      // Pick nearest defender or villager
+      const targets = defenders.length > 0 ? defenders : living;
+      if (targets.length === 0) continue;
+      let target = targets[0];
+      let bestDist = Infinity;
+      for (const t of targets) {
+        const d = Math.hypot(t.x - r.x, t.y - r.y);
+        if (d < bestDist) {
+          bestDist = d;
+          target = t;
+        }
+      }
+
+      if (bestDist > 24) {
+        const dx = target.x - r.x;
+        const dy = target.y - r.y;
+        r.x += (dx / bestDist) * r.speed * simDt;
+        r.y += (dy / bestDist) * r.speed * simDt;
+        r.walkPhase += simDt * 7;
+      } else if (r.attackCooldown <= 0) {
+        // Raider strikes
+        r.attackCooldown = 1.15;
+        const dmg = r.damage;
+        target.health = clamp(target.health - dmg, 0, 100);
+        target.hitFlash = 1;
+        target.disease = target.health < 75 ? 'Injured' : target.disease;
+        state.shakeIntensity = Math.min(8, state.shakeIntensity + 3.2);
+        spawnParticles(state, target.x, target.y - 8, 'blood', 6, '#c84b44');
+        spawnFloatingText(state, target.x, target.y - 24, `-${dmg}`, '#f87171');
+        soundEngine.playClash();
+        if (target.health <= 0) {
+          handleVillagerDeath(state, target, `Slain by ${r.name}`);
+        }
+      }
+    }
+
+    // Defenders strike raiders back
+    const smithyMult = state.buildings.some((b) => b.built && b.type === 'smithy') ? 1.25 : 1;
+    for (const d of defenders) {
+      if (state.raiders.length === 0) break;
+      let nearestIdx = 0;
+      let bestDist = Infinity;
+      state.raiders.forEach((r, idx) => {
+        const dist = Math.hypot(r.x - d.x, r.y - d.y);
+        if (dist < bestDist) {
+          bestDist = dist;
+          nearestIdx = idx;
+        }
+      });
+      const r = state.raiders[nearestIdx];
+      if (bestDist <= 34 && d.attackCooldown <= 0) {
+        d.attackCooldown = 0.85;
+        const dmg = Math.round(d.combatSkill * 1.45 * smithyMult);
+        r.hp -= dmg;
+        r.hitFlash = 1;
+        state.hitstopTimer = 0.035;
+        state.shakeIntensity = Math.min(8, state.shakeIntensity + 2.5);
+        spawnParticles(state, r.x, r.y - 10, 'spark', 7, '#f5c36b');
+        spawnFloatingText(state, r.x, r.y - 24, `-${dmg}`, '#fcd34d');
+        soundEngine.playClash();
+        if (r.hp <= 0) {
+          const bounty = r.kind === 'Bandit' ? 18 : 8;
+          state.treasury += bounty;
+          state.prestige = clamp(state.prestige + 6, 0, 1000);
+          spawnFloatingText(state, r.x, r.y - 36, `+${bounty}c`, '#a3e635');
+          state.raiders.splice(nearestIdx, 1);
+          if (state.raiders.length === 0) {
+            state.raidsRepelled++;
+            addChronicle(state, 'combat', 'Aldervale defenders repelled the threat and secured the valley.');
+            state.raidBannerText = '';
+          }
+        }
+      }
+    }
+  }
+}
+
+// =========================================================================
+// PLAYER ACTIONS (Direct mutations + sound + chronicle feedback)
+// =========================================================================
+
+export function assignJob(state: WorldState, villagerId: string, job: JobId) {
+  const v = state.villagers.find((x) => x.id === villagerId);
+  if (!v || !v.alive || v.lifeStage === 'Child') return;
+  v.job = job;
+  v.wage = JOB_DEFS[job].baseWage;
+  v.isMercenary = job === 'Mercenary';
+  v.combatSkill = job === 'Guard' ? Math.max(v.combatSkill, 10) : v.combatSkill;
+  v.appearance.tunic = job === 'Guard' ? '#3a4a5e' : pick(TUNIC_COLORS);
+  v.lastMemory = `Reassigned by Lord to serve as ${JOB_DEFS[job].label}.`;
+  assignDailyTarget(state, v);
+  soundEngine.playSelect();
+}
+
+export function constructBuilding(state: WorldState, plotId: string, type: BuildingType): { ok: boolean; reason?: string } {
+  const plot = state.plots.find((p) => p.id === plotId);
+  const bp = BUILDING_BLUEPRINTS[type];
+  if (!plot || plot.occupiedBy || !bp.buildable) return { ok: false, reason: 'Plot unavailable.' };
+  if (state.treasury < bp.costGold) return { ok: false, reason: `Need ${bp.costGold} crowns.` };
+  if (state.commodities.timber.stock < bp.costTimber) return { ok: false, reason: `Need ${bp.costTimber} timber.` };
+  if (state.commodities.stone.stock < bp.costStone) return { ok: false, reason: `Need ${bp.costStone} stone.` };
+
+  state.treasury -= bp.costGold;
+  state.commodities.timber.stock -= bp.costTimber;
+  state.commodities.stone.stock -= bp.costStone;
+
+  const b = makeBuilding(uid('bld'), type, plot.x, plot.y, bp.label);
+  state.buildings.push(b);
+  plot.occupiedBy = b.id;
+  state.prestige = clamp(state.prestige + 12, 0, 1000);
+  state.buildModeType = null;
+  state.selectedPlotId = null;
+
+  spawnParticles(state, plot.x, plot.y, 'dust', 10, '#e3cfa9');
+  spawnFloatingText(state, plot.x, plot.y - 36, `${bp.label} built!`, '#f5d78e');
+  addChronicle(state, 'decree', `Constructed ${bp.label} in the village.`);
+  state.lastDecree = `Ordered construction of a new ${bp.label}.`;
+  soundEngine.playBuild();
+  return { ok: true };
+}
+
+export function hireGuard(state: WorldState, isMercenary: boolean): { ok: boolean; reason?: string } {
+  const hireCost = isMercenary ? 55 : 28;
+  if (state.treasury < hireCost) return { ok: false, reason: `Need ${hireCost} crowns signing fee.` };
+  state.treasury -= hireCost;
+
+  const home = state.buildings.find((b) => b.built && b.type === 'cottage') ?? state.buildings[0];
+  const recruit = createVillager({
+    surname: isMercenary ? pick(['Vane', 'Ironhand', 'Crow', 'Kestrel', 'Storm']) : pick(HOUSE_SURNAMES),
+    sex: Math.random() < 0.85 ? 'Male' : 'Female',
+    age: isMercenary ? 27 + Math.floor(Math.random() * 11) : 20 + Math.floor(Math.random() * 12),
+    year: state.year,
+    job: isMercenary ? 'Mercenary' : 'Guard',
+    homeId: home.id,
+    combatSkill: isMercenary ? 18 : 11,
+    x: 1010,
+    y: 345,
+    loyalty: isMercenary ? 54 : 76,
+    lastMemory: isMercenary
+      ? 'Hired as a paid sellsword. Expects prompt seasonal wages.'
+      : 'Enlisted in the Aldervale Watch to defend neighbors.',
+  });
+  state.villagers.push(recruit);
+  addChronicle(
+    state,
+    'combat',
+    isMercenary
+      ? `Hired mercenary ${recruit.name} ${recruit.surname} (${JOB_DEFS.Mercenary.baseWage}c/season).`
+      : `Recruited ${recruit.name} ${recruit.surname} into the village militia.`
+  );
+  soundEngine.playCoin();
+  spawnFloatingText(state, recruit.x, recruit.y - 28, isMercenary ? 'Mercenary Hired' : 'Guard Enlisted', '#f5d78e');
+  return { ok: true };
+}
+
+export function tradeCommodity(
+  state: WorldState,
+  id: CommodityId,
+  mode: 'buy' | 'sell',
+  qty: number
+): { ok: boolean; reason?: string } {
+  const c = state.commodities[id];
+  if (!c || qty <= 0) return { ok: false, reason: 'Invalid order.' };
+  const total = c.price * qty;
+  if (mode === 'buy') {
+    if (state.treasury < total) return { ok: false, reason: `Need ${total} crowns.` };
+    state.treasury -= total;
+    c.stock += qty;
+    state.seasonalTradeNet -= total;
+    addChronicle(state, 'economy', `Imported ${qty} ${c.label} for ${total} crowns.`);
+  } else {
+    if (c.stock < qty) return { ok: false, reason: `Not enough ${c.label}.` };
+    c.stock -= qty;
+    state.treasury += total;
+    state.seasonalTradeNet += total;
+    addChronicle(state, 'economy', `Exported ${qty} ${c.label} for ${total} crowns.`);
+  }
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function takeLoan(state: WorldState, amount: number, seasons: number): { ok: boolean; reason?: string } {
+  const maxDebt = 250 + state.rankIndex * 180 + Math.max(0, state.creditRating - 500) * 0.6;
+  const currentDebt = state.loans.reduce((s, l) => s + l.remaining, 0);
+  if (currentDebt + amount > maxDebt) {
+    return { ok: false, reason: `Credit limit reached (${Math.round(maxDebt)}c max).` };
+  }
+  const loan: BankLoan = {
+    id: uid('loan'),
+    lender: state.buildings.some((b) => b.built && b.type === 'bank') ? 'Aldervale Charter Bank' : 'Highmarch Guild Bank',
+    principal: amount,
+    remaining: amount,
+    interestRatePerSeason: getEffectiveLoanRate(state),
+    seasonsRemaining: seasons,
+    takenYear: state.year,
+    takenSeason: state.season,
+    missedPayments: 0,
+  };
+  state.loans.push(loan);
+  state.treasury += amount;
+  addChronicle(state, 'economy', `Borrowed ${amount} crowns from ${loan.lender} at ${Math.round(loan.interestRatePerSeason * 100)}%/season.`);
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function repayLoan(state: WorldState, loanId: string, amount: number): { ok: boolean; reason?: string } {
+  const idx = state.loans.findIndex((l) => l.id === loanId);
+  if (idx === -1) return { ok: false, reason: 'Loan not found.' };
+  const loan = state.loans[idx];
+  const pay = Math.min(amount, loan.remaining);
+  if (state.treasury < pay) return { ok: false, reason: `Need ${pay} crowns.` };
+  state.treasury -= pay;
+  loan.remaining -= pay;
+  state.creditRating = clamp(state.creditRating + Math.round(pay * 0.25), 300, 850);
+  if (loan.remaining <= 0) {
+    state.loans.splice(idx, 1);
+    state.prestige = clamp(state.prestige + 12, 0, 1000);
+    addChronicle(state, 'economy', `Settled ${loan.lender} loan in full.`);
+  }
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function bankReserveAction(state: WorldState, mode: 'deposit' | 'withdraw', amount: number): { ok: boolean; reason?: string } {
+  if (mode === 'deposit') {
+    if (state.treasury < amount) return { ok: false, reason: `Need ${amount} crowns.` };
+    state.treasury -= amount;
+    state.bankDeposit += amount;
+  } else {
+    if (state.bankDeposit < amount) return { ok: false, reason: `Insufficient reserves.` };
+    state.bankDeposit -= amount;
+    state.treasury += amount;
+  }
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function treatVillager(state: WorldState, villagerId: string): { ok: boolean; reason?: string } {
+  const v = state.villagers.find((x) => x.id === villagerId);
+  if (!v || !v.alive) return { ok: false, reason: 'Villager unavailable.' };
+  if (state.commodities.herbs.stock < 2 && state.treasury < 12) {
+    return { ok: false, reason: 'Need 2 Herbs or 12 crowns for tincture.' };
+  }
+  if (state.commodities.herbs.stock >= 2) {
+    state.commodities.herbs.stock -= 2;
+  } else {
+    state.treasury -= 12;
+  }
+  v.disease = 'Healthy';
+  v.diseaseDays = 0;
+  v.health = clamp(v.health + 28, 0, 100);
+  v.loyalty = clamp(v.loyalty + 8, 0, 100);
+  v.stress = clamp(v.stress - 10, 0, 100);
+  v.lastMemory = 'Received healing tonic personally ordered by the Lord.';
+  spawnParticles(state, v.x, v.y - 16, 'heart', 5, '#6ee7b7');
+  soundEngine.playSelect();
+  return { ok: true };
+}
+
+export function grantBonus(state: WorldState, villagerId: string): { ok: boolean; reason?: string } {
+  const v = state.villagers.find((x) => x.id === villagerId);
+  if (!v || !v.alive) return { ok: false, reason: 'Villager unavailable.' };
+  if (state.treasury < 15) return { ok: false, reason: 'Need 15 crowns.' };
+  state.treasury -= 15;
+  v.wealth += 15;
+  v.loyalty = clamp(v.loyalty + 14, 0, 100);
+  v.stress = clamp(v.stress - 16, 0, 100);
+  v.mentalHealth = clamp(v.mentalHealth + 12, 0, 100);
+  v.mentalState = getMentalState(v.mentalHealth);
+  v.unpaidSeasons = 0;
+  v.lastMemory = 'Rewarded with 15 silver crowns from the Lord’s purse.';
+  spawnParticles(state, v.x, v.y - 18, 'coin', 6, '#f5c36b');
+  spawnFloatingText(state, v.x, v.y - 30, '+15c Gift', '#f5d78e');
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function hostFestival(state: WorldState): { ok: boolean; reason?: string } {
+  if (state.festivalCooldown > 0) return { ok: false, reason: `Festival available in ${state.festivalCooldown} days.` };
+  if (state.treasury < 40) return { ok: false, reason: 'Need 40 crowns to host a feast.' };
+  state.treasury -= 40;
+  state.commodities.bread.stock = Math.max(0, state.commodities.bread.stock - 10);
+  state.unrest = clamp(state.unrest - 16, 0, 100);
+  state.prestige = clamp(state.prestige + 18, 0, 1000);
+  state.festivalCooldown = 10;
+  for (const v of getLivingVillagers(state)) {
+    v.stress = clamp(v.stress - 22, 0, 100);
+    v.mentalHealth = clamp(v.mentalHealth + 18, 0, 100);
+    v.loyalty = clamp(v.loyalty + 10, 0, 100);
+    v.mentalState = getMentalState(v.mentalHealth);
+    v.speechBubble = 'To the Lord’s good health!';
+    v.speechTimer = 4.5;
+  }
+  state.lastDecree = 'Hosted a lantern festival on the village green.';
+  addChronicle(state, 'decree', 'A lantern festival lifted spirits and eased worries across Aldervale.');
+  soundEngine.playBell();
+  return { ok: true };
+}
+
+export function resolveStoryChoice(state: WorldState, choice: StoryChoice) {
+  state.treasury += choice.goldDelta;
+  if (choice.foodDelta >= 0) {
+    state.commodities.bread.stock += choice.foodDelta;
+  } else {
+    state.commodities.bread.stock = Math.max(0, state.commodities.bread.stock + choice.foodDelta);
+  }
+  state.commodities.herbs.stock = Math.max(0, state.commodities.herbs.stock + choice.herbsDelta);
+  state.unrest = clamp(state.unrest + choice.unrestDelta, 0, 100);
+  state.prestige = clamp(state.prestige + choice.prestigeDelta, 0, 1000);
+  for (const v of getLivingVillagers(state)) {
+    v.mentalHealth = clamp(v.mentalHealth + choice.moraleDelta, 0, 100);
+    v.stress = clamp(v.stress + choice.stressDelta, 0, 100);
+    v.loyalty = clamp(v.loyalty + Math.round(choice.moraleDelta * 0.5), 0, 100);
+    v.mentalState = getMentalState(v.mentalHealth);
+  }
+  state.lastDecree = choice.label;
+  state.lastOutcome = choice.outcome;
+  addChronicle(state, 'story', choice.outcome);
+  state.activeEvent = null;
+  state.speed = 1;
+  soundEngine.playBell();
+}
+
+export function skipToNextSeason(state: WorldState) {
+  const remainingDays = DAYS_PER_SEASON - state.day + 1;
+  for (let i = 0; i < remainingDays; i++) {
+    state.hour = 12;
+    processNewDay(state);
+    if (state.activeEvent || state.raiders.length > 0 || state.screen === 'GAME_OVER') break;
+  }
+}
+
+export function saveGame(state: WorldState) {
+  try {
+    const clean = {
+      ...state,
+      particles: [],
+      floatingTexts: [],
+    };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function hasSavedGame(): boolean {
+  try {
+    return Boolean(localStorage.getItem(SAVE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function loadSavedGame(): WorldState | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorldState;
+    if (!parsed || !parsed.villagers || !parsed.buildings) return null;
+    parsed.particles = [];
+    parsed.floatingTexts = [];
+    parsed.screen = 'PLAYING';
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSavedGame() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // ignore
+  }
+}

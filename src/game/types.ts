@@ -1,0 +1,381 @@
+export type GameScreen = 'TITLE' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
+
+export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+
+export type WeatherType = 'Clear' | 'Overcast' | 'Rain' | 'Drought' | 'Storm' | 'Snow' | 'Frost';
+
+export type Sex = 'Male' | 'Female';
+
+export type LifeStage = 'Child' | 'Youth' | 'Adult' | 'Elder';
+
+export type DiseaseType = 'Healthy' | 'Cold' | 'Fever' | 'Plague' | 'Injured' | 'Exhausted';
+
+export type MentalState = 'Thriving' | 'Content' | 'Anxious' | 'Melancholy' | 'Broken';
+
+export type JobId =
+  | 'Unassigned'
+  | 'Farmer'
+  | 'Woodcutter'
+  | 'Miner'
+  | 'Baker'
+  | 'Blacksmith'
+  | 'Merchant'
+  | 'Tavernkeeper'
+  | 'Apothecary'
+  | 'Weaver'
+  | 'Scholar'
+  | 'Guard'
+  | 'Mercenary'
+  | 'Child';
+
+export type BuildingType =
+  | 'manor'
+  | 'cottage'
+  | 'farm'
+  | 'timber_mill'
+  | 'quarry'
+  | 'bakery'
+  | 'smithy'
+  | 'market'
+  | 'tavern'
+  | 'apothecary'
+  | 'chapel'
+  | 'bank'
+  | 'watchtower'
+  | 'weaver';
+
+export type CommodityId =
+  | 'grain'
+  | 'bread'
+  | 'timber'
+  | 'stone'
+  | 'iron'
+  | 'wool'
+  | 'cloth'
+  | 'ale'
+  | 'herbs';
+
+export type PersonalityTrait =
+  | 'Industrious'
+  | 'Loyal'
+  | 'Greedy'
+  | 'Stoic'
+  | 'Anxious'
+  | 'Kind'
+  | 'Ambitious'
+  | 'Devout'
+  | 'Bitter'
+  | 'Jovial';
+
+export interface DialogueMessage {
+  role: 'lord' | 'villager';
+  text: string;
+  thought?: string;
+  timestamp: string;
+  isError?: boolean;
+}
+
+export interface Villager {
+  id: string;
+  name: string;
+  surname: string;
+  sex: Sex;
+  age: number; // in years (fractional ok for smooth aging)
+  birthYear: number;
+  lifeStage: LifeStage;
+  alive: boolean;
+  deathYear?: number;
+  deathCause?: string;
+
+  job: JobId;
+  skill: number; // 1..10
+  skillXp: number;
+  wage: number; // crowns per season
+  wealth: number; // personal crowns
+
+  trait: PersonalityTrait;
+  appearance: {
+    skin: string;
+    hair: string;
+    tunic: string;
+    cloak?: string;
+  };
+
+  // Needs (0-100)
+  hunger: number; // 100 = full, 0 = starving
+  sleep: number; // 100 = rested, 0 = collapsed
+  stress: number; // 0 = calm, 100 = overwhelmed
+  health: number; // 100 = healthy, 0 = dead
+  mentalHealth: number; // 100 = thriving, 0 = broken
+
+  disease: DiseaseType;
+  diseaseDays: number;
+  mentalState: MentalState;
+  loyalty: number; // 0-100 opinion of Lord
+  unpaidSeasons: number;
+
+  // Family lineage links
+  homeId: string;
+  workplaceId?: string;
+  spouseId?: string;
+  fatherId?: string;
+  motherId?: string;
+  childrenIds: string[];
+
+  // Combat (Guards/Mercenaries)
+  combatSkill: number;
+  isMercenary: boolean;
+  attackCooldown: number;
+
+  // Real-time spatial state on canvas
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  speed: number;
+  facing: number; // 1 right, -1 left
+  walkPhase: number;
+  activity: string;
+  speechBubble?: string;
+  speechTimer: number;
+  hitFlash: number;
+
+  // AI memory & dialogue history
+  lastMemory: string;
+  chatHistory: DialogueMessage[];
+}
+
+export interface Building {
+  id: string;
+  type: BuildingType;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  level: number;
+  built: boolean;
+  buildProgress: number; // 0-100
+  ownerHouse?: string;
+  businessBalance: number;
+  seasonalRevenue: number;
+  seasonalExpenses: number;
+  capacity: number;
+  smokePhase: number;
+  workerSlots: number;
+  jobProvided?: JobId;
+  cropGrowth?: number; // 0-1 for farms
+}
+
+export interface BuildPlot {
+  id: string;
+  x: number;
+  y: number;
+  zone: 'farmland' | 'village' | 'forest' | 'hill' | 'river';
+  occupiedBy?: string;
+}
+
+export interface CommodityState {
+  id: CommodityId;
+  label: string;
+  stock: number;
+  price: number; // current crowns per unit
+  basePrice: number;
+  trend: number; // delta vs last season
+  history: number[];
+}
+
+export interface BankLoan {
+  id: string;
+  lender: string;
+  principal: number;
+  remaining: number;
+  interestRatePerSeason: number; // e.g., 0.08 = 8%
+  seasonsRemaining: number;
+  takenYear: number;
+  takenSeason: Season;
+  missedPayments: number;
+}
+
+export interface TaxPolicy {
+  landTax: number; // 0 - 30 (%)
+  marketTariff: number; // 0 - 25 (%)
+  hearthTax: number; // 0 - 12 crowns per household
+  rationAllowance: 'Scant' | 'Standard' | 'Generous';
+}
+
+export interface LordMember {
+  id: string;
+  name: string;
+  houseName: string;
+  sex: Sex;
+  age: number;
+  generation: number;
+  title: string;
+  alive: boolean;
+  reignStartYear: number;
+  reignEndYear?: number;
+  causeOfDeath?: string;
+  trait: string;
+  spouseName?: string;
+  heirName?: string;
+  heirAge?: number;
+  childrenCount: number;
+  legacyNote: string;
+}
+
+export interface Raider {
+  id: string;
+  name: string;
+  kind: 'Bandit' | 'Wolf';
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  speed: number;
+  targetId?: string;
+  attackCooldown: number;
+  hitFlash: number;
+  walkPhase: number;
+}
+
+export interface ChronicleEntry {
+  id: string;
+  year: number;
+  season: Season;
+  day: number;
+  category: 'economy' | 'lineage' | 'health' | 'weather' | 'combat' | 'story' | 'decree';
+  text: string;
+}
+
+export interface StoryChoice {
+  label: string;
+  effectText: string;
+  goldDelta: number;
+  foodDelta: number;
+  herbsDelta: number;
+  moraleDelta: number;
+  stressDelta: number;
+  unrestDelta: number;
+  prestigeDelta: number;
+  outcome: string;
+}
+
+export interface StoryEvent {
+  id: string;
+  title: string;
+  speaker: string;
+  description: string;
+  artKey: 'feast' | 'winter' | 'caravan';
+  choices: StoryChoice[];
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  kind: 'smoke' | 'spark' | 'blood' | 'coin' | 'leaf' | 'snow' | 'rain' | 'heart' | 'dust';
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface WorldState {
+  version: number;
+  screen: GameScreen;
+  year: number;
+  season: Season;
+  day: number; // 1..12 per season
+  hour: number; // 0..24
+  totalDays: number;
+  speed: 0 | 1 | 2 | 4;
+
+  weather: WeatherType;
+  temperatureC: number;
+  soilMoisture: number; // 0..100
+
+  treasury: number;
+  bankDeposit: number;
+  creditRating: number; // 300..850
+  loans: BankLoan[];
+  taxes: TaxPolicy;
+
+  commodities: Record<CommodityId, CommodityState>;
+  seasonalTaxRevenue: number;
+  seasonalWagesPaid: number;
+  seasonalTradeNet: number;
+  lastDecree: string;
+
+  unrest: number; // 0..100
+  prestige: number; // 0..1000
+  rankIndex: number; // 0..4 charter rank
+  festivalCooldown: number; // days
+
+  lord: LordMember;
+  dynastyHistory: LordMember[];
+
+  villagers: Villager[];
+  buildings: Building[];
+  plots: BuildPlot[];
+  raiders: Raider[];
+  raidWarningTimer: number;
+  raidBannerText: string;
+
+  chronicle: ChronicleEntry[];
+  activeEvent: StoryEvent | null;
+  lastOutcome: string | null;
+
+  particles: Particle[];
+  floatingTexts: FloatingText[];
+  hitstopTimer: number;
+  shakeIntensity: number;
+
+  selectedVillagerId: string | null;
+  selectedPlotId: string | null;
+  buildModeType: BuildingType | null;
+  caravanTimer: number;
+  gameOverReason?: string;
+  totalBirths: number;
+  totalDeaths: number;
+  raidsRepelled: number;
+  score: number;
+}
+
+export interface JobDef {
+  id: JobId;
+  label: string;
+  baseWage: number;
+  buildingType?: BuildingType;
+  summary: string;
+  combat: boolean;
+}
+
+export interface BuildingBlueprint {
+  type: BuildingType;
+  label: string;
+  costGold: number;
+  costTimber: number;
+  costStone: number;
+  upkeep: number;
+  capacity: number;
+  workerSlots: number;
+  jobProvided?: JobId;
+  width: number;
+  height: number;
+  preferredZone: BuildPlot['zone'];
+  summary: string;
+  buildable: boolean;
+}

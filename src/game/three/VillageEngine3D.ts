@@ -1,0 +1,1068 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { constructBuilding, tickSimulation } from '../simulation';
+import { soundEngine } from '../audio';
+import { Season, WorldState } from '../types';
+import {
+  buildBuildingMesh,
+  BuildingRig,
+  buildRaiderRig,
+  buildVillagerRig,
+  RaiderRig,
+  VillagerRig,
+} from './models';
+import {
+  BRIDGE_Z,
+  createMaterialLibrary,
+  groundHeightAt,
+  MaterialLibrary,
+  RIVER_HALF_WIDTH,
+  riverCenterX,
+  simToWorld,
+  WATER_LEVEL,
+} from './textures';
+
+export interface SpeechOverlayItem {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+}
+
+export interface EngineCallbacks {
+  onSelectVillager: (id: string | null) => void;
+  onBuildResult: (ok: boolean, reason?: string) => void;
+  onUiTick: () => void;
+  onSpeechUpdate: (items: SpeechOverlayItem[]) => void;
+}
+
+// Pre-allocated scratch math helpers (zero GC in render loop)
+const _v3 = new THREE.Vector3();
+const _v3B = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _color = new THREE.Color();
+const _ndc = new THREE.Vector2();
+
+function detectSoftwareGl(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+export class VillageEngine3D {
+  private container: HTMLElement;
+  private worldRef: { current: WorldState };
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private mats: MaterialLibrary;
+  private raycaster = new THREE.Raycaster();
+
+  // Lights & sky
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private lampLights: THREE.PointLight[] = [];
+  private fog: THREE.FogExp2;
+
+  // Dynamic world groups
+  private terrainMesh!: THREE.Mesh;
+  private terrainSeason: Season | null = null;
+  private waterMesh!: THREE.Mesh;
+  private pineCanopy!: THREE.InstancedMesh;
+  private oakCanopy!: THREE.InstancedMesh;
+  private oakPositions: THREE.Vector3[] = [];
+  private pinePositions: THREE.Vector3[] = [];
+
+  private villagerRigs = new Map<string, VillagerRig>();
+  private raiderRigs = new Map<string, RaiderRig>();
+  private buildingRigs = new Map<string, BuildingRig>();
+  private plotMarkers = new Map<string, THREE.Mesh>();
+  private gravesGroup = new THREE.Group();
+  private renderedGraveCount = 0;
+
+  // Smoke & weather particles
+  private smokeGroup = new THREE.Group();
+  private smokePuffs: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; age: number; maxAge: number }[] = [];
+  private smokeGeo = new THREE.SphereGeometry(0.28, 7, 7);
+  private smokeMat = new THREE.MeshBasicMaterial({ color: 0xe6ddd0, transparent: true, opacity: 0.36, depthWrite: false });
+  private weatherPoints!: THREE.Points;
+  private weatherGeo!: THREE.BufferGeometry;
+  private weatherPositions!: Float32Array;
+  private weatherMat!: THREE.PointsMaterial;
+  private currentWeatherMode: 'none' | 'rain' | 'snow' = 'none';
+
+  // Camera smooth focus transition
+  private cameraGoalTarget: THREE.Vector3 | null = null;
+  private cameraGoalPos: THREE.Vector3 | null = null;
+  private keysHeld = new Set<string>();
+  private pointerDownPos = { x: 0, y: 0 };
+
+  // Timing & pacing
+  private frameId = 0;
+  private disposed = false;
+  private lastTime = performance.now();
+  private elapsed = 0;
+  private uiAccum = 0;
+  private speechAccum = 0;
+  private lastSeasonApplied: Season | null = null;
+  private hoverPlotId: string | null = null;
+
+  constructor(container: HTMLElement, worldRef: { current: WorldState }, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.worldRef = worldRef;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareGl();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xcbd8df);
+    this.fog = new THREE.FogExp2(0xcbd8df, 0.0056);
+    this.scene.fog = this.fog;
+
+    // Mandatory Studio RoomEnvironment for crisp PBR metallic sheen
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.mats = createMaterialLibrary(this.renderer);
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.4, 340);
+    this.camera.position.set(16, 36, 56);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(6, 0.6, 1);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.06;
+    this.controls.minDistance = 12;
+    this.controls.maxDistance = 95;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.minPolarAngle = Math.PI * 0.12;
+    this.controls.addEventListener('start', () => {
+      this.cameraGoalTarget = null;
+      this.cameraGoalPos = null;
+    });
+
+    // 3-Point Warm/Cool Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(0xaad0ee, 0x5c533c, 0.92);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff0cc, 2.35);
+    this.sunLight.position.set(42, 62, 34);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 175;
+    const d = 58;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.scene.add(this.sunLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x88b4e0, 0.55);
+    this.rimLight.position.set(-45, 28, -42);
+    this.scene.add(this.rimLight);
+
+    // Build static & semi-static 3D world scenery
+    this.buildTerrain();
+    this.buildRiverAndBridge();
+    this.buildVillageProps();
+    this.buildForests();
+    this.buildPlotMarkers();
+    this.buildWeatherSystem();
+    this.scene.add(this.gravesGroup);
+    this.scene.add(this.smokeGroup);
+
+    // Sync initial entities
+    this.syncWorldEntities(this.worldRef.current, 0.016);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.scheduleNext();
+  }
+
+  private buildTerrain() {
+    const geo = new THREE.PlaneGeometry(290, 290, 128, 128);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, groundHeightAt(x, z));
+    }
+    geo.computeVertexNormals();
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    this.terrainMesh = new THREE.Mesh(geo, this.mats.grassGround);
+    this.terrainMesh.receiveShadow = true;
+    this.scene.add(this.terrainMesh);
+    this.paintTerrainForSeason(this.worldRef.current.season);
+  }
+
+  private paintTerrainForSeason(season: Season) {
+    const pos = this.terrainMesh.geometry.attributes.position;
+    const colAttr = this.terrainMesh.geometry.attributes.color as THREE.BufferAttribute;
+
+    const grassA = new THREE.Color(season === 'Winter' ? 0xdbe3e8 : season === 'Autumn' ? 0x7b7843 : season === 'Summer' ? 0x5c7f3c : 0x598240);
+    const grassB = new THREE.Color(season === 'Winter' ? 0xc2cdd4 : season === 'Autumn' ? 0x676234 : season === 'Summer' ? 0x4b6a31 : 0x486e33);
+    const roadCol = new THREE.Color(season === 'Winter' ? 0x8f8a82 : 0xa59273);
+    const cobbleCol = new THREE.Color(season === 'Winter' ? 0xadb0b2 : 0x9e937f);
+    const sandCol = new THREE.Color(season === 'Winter' ? 0xced7de : 0x8e8264);
+    const hillRock = new THREE.Color(season === 'Winter' ? 0xc5cfd6 : 0x6b725e);
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const mix = 0.5 + 0.5 * Math.sin(x * 0.14 + z * 0.11);
+      _color.copy(grassA).lerp(grassB, mix * 0.65);
+
+      // Rocky hilltops on distant horizon
+      if (y > 6.5) {
+        const ht = Math.min(1, (y - 6.5) / 10);
+        _color.lerp(hillRock, ht * 0.65);
+      }
+
+      // Riverbank sand/gravel
+      const rDist = Math.abs(x - riverCenterX(z));
+      if (rDist < RIVER_HALF_WIDTH + 1.8) {
+        const t = 1 - Math.max(0, rDist - (RIVER_HALF_WIDTH - 0.5)) / 2.3;
+        _color.lerp(sandCol, Math.min(1, t));
+      }
+
+      // Main road cutting east-west across bridge
+      const roadZ = BRIDGE_Z + Math.sin(x * 0.045) * 0.85;
+      if (Math.abs(z - roadZ) < 1.9 && Math.abs(x) < 58) {
+        _color.lerp(roadCol, 0.78);
+      }
+
+      // Branch lane climbing to manor & chapel
+      const manorLine = Math.abs((x - 10) * 0.62 + (z - 1) * 0.78);
+      if (x > 6 && x < 34 && z < 2 && z > -22 && manorLine < 1.7) {
+        _color.lerp(roadCol, 0.72);
+      }
+
+      // Cobbled village green square
+      const sqDist = Math.hypot(x - 8.5, z - 2.0);
+      if (sqDist < 6.4) {
+        _color.lerp(cobbleCol, Math.min(1, (6.4 - sqDist) / 1.8) * 0.88);
+      }
+
+      colAttr.setXYZ(i, _color.r, _color.g, _color.b);
+    }
+    colAttr.needsUpdate = true;
+    this.terrainSeason = season;
+  }
+
+  private buildRiverAndBridge() {
+    // Ribbon water mesh following the river curve
+    const segs = 90;
+    const width = RIVER_HALF_WIDTH * 2 + 1.2;
+    const geo = new THREE.PlaneGeometry(width, 280, 8, segs);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const localX = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setX(i, riverCenterX(z) + localX);
+      pos.setY(i, WATER_LEVEL);
+    }
+    geo.computeVertexNormals();
+    this.waterMesh = new THREE.Mesh(geo, this.mats.water);
+    this.waterMesh.receiveShadow = true;
+    this.scene.add(this.waterMesh);
+
+    // Carved Stone Arch Bridge spanning the creek
+    const bx = riverCenterX(BRIDGE_Z);
+    const bridge = new THREE.Group();
+    bridge.position.set(bx, WATER_LEVEL + 0.12, BRIDGE_Z);
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.75, 4.6), this.mats.cobble);
+    deck.position.y = 1.45;
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    bridge.add(deck);
+
+    // Stone arch piers & abutments
+    for (const px of [-4.5, 4.5]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.8, 4.7), this.mats.darkStone);
+      pier.position.set(px, 0.2, 0);
+      pier.castShadow = true;
+      bridge.add(pier);
+    }
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(3.45, 0.55, 8, 20, Math.PI),
+      this.mats.stone
+    );
+    arch.position.set(0, -0.35, 1.9);
+    bridge.add(arch);
+    const archBack = arch.clone();
+    archBack.position.z = -1.9;
+    bridge.add(archBack);
+
+    // Parapet walls & bollard posts
+    for (const pz of [-2.1, 2.1]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.85, 0.45), this.mats.stone);
+      wall.position.set(0, 2.18, pz);
+      wall.castShadow = true;
+      bridge.add(wall);
+      for (const px of [-5.1, 5.1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.15, 0.75), this.mats.darkStone);
+        cap.position.set(px, 2.32, pz);
+        bridge.add(cap);
+      }
+    }
+    this.scene.add(bridge);
+  }
+
+  private buildVillageProps() {
+    // 1. Village stone well in the cobbled square center
+    const wx = 8.5;
+    const wz = 2.0;
+    const wy = groundHeightAt(wx, wz);
+    const well = new THREE.Group();
+    well.position.set(wx, wy, wz);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 1.0, 12), this.mats.stone);
+    rim.position.y = 0.5;
+    rim.castShadow = true;
+    rim.receiveShadow = true;
+    const waterDisc = new THREE.Mesh(new THREE.CircleGeometry(0.92, 12), this.mats.water);
+    waterDisc.rotation.x = -Math.PI / 2;
+    waterDisc.position.y = 0.75;
+    for (const px of [-0.95, 0.95]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 2.5, 7), this.mats.darkTimber);
+      post.position.set(px, 1.6, 0);
+      post.castShadow = true;
+      well.add(post);
+    }
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.75, 1.25, 4), this.mats.thatch);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 3.25;
+    roof.castShadow = true;
+    const winch = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.9, 6), this.mats.timber);
+    winch.rotation.z = Math.PI / 2;
+    winch.position.y = 2.1;
+    well.add(rim, waterDisc, roof, winch);
+    this.scene.add(well);
+
+    // 2. Village wooden street lanterns with warm glow at night
+    const lampCoords = [
+      [13.5, 0.2], [3.2, 4.5], [14.5, 5.2], [23.0, -7.8], [-9.0, 1.5],
+    ];
+    for (const [lx, lz] of lampCoords) {
+      const ly = groundHeightAt(lx, lz);
+      const lamp = new THREE.Group();
+      lamp.position.set(lx, ly, lz);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.2, 7), this.mats.darkTimber);
+      post.position.y = 1.6;
+      post.castShadow = true;
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.08), this.mats.iron);
+      arm.position.set(0.32, 3.1, 0);
+      const globe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.28), this.mats.windowLit);
+      globe.position.set(0.58, 2.86, 0);
+      const pl = new THREE.PointLight(0xffb454, 0, 11);
+      pl.position.set(0.58, 2.8, 0);
+      this.lampLights.push(pl);
+      lamp.add(post, arm, globe, pl);
+      this.scene.add(lamp);
+    }
+
+    // 3. Wooden farm cart parked beside the square
+    const cx = 3.6;
+    const cz = -1.6;
+    const cy = groundHeightAt(cx, cz);
+    const cart = new THREE.Group();
+    cart.position.set(cx, cy, cz);
+    cart.rotation.y = 0.4;
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 1.4), this.mats.timber);
+    bed.position.y = 0.72;
+    bed.castShadow = true;
+    for (const sz of [-0.68, 0.68]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.45, 0.1), this.mats.timber);
+      rail.position.set(0, 1.0, sz);
+      cart.add(rail);
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.08, 6, 14), this.mats.darkTimber);
+      wheel.position.set(0, 0.52, sz * 1.15);
+      wheel.castShadow = true;
+      cart.add(wheel);
+    }
+    const sack = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), this.mats.hay);
+    sack.scale.set(1.2, 0.72, 1.0);
+    sack.position.set(-0.35, 1.02, 0);
+    cart.add(bed, sack);
+    this.scene.add(cart);
+  }
+
+  private buildForests() {
+    // Seeded deterministic natural woodland ring around the valley (keeps playable zone clear!)
+    const pineTransforms: THREE.Matrix4[] = [];
+    const oakTransforms: THREE.Matrix4[] = [];
+
+    const rand = (seed: number) => {
+      const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    const st = this.worldRef.current;
+    const isClearOfVillage = (wx: number, wz: number): boolean => {
+      // River
+      if (Math.abs(wx - riverCenterX(wz)) < RIVER_HALF_WIDTH + 3.4) return false;
+      // Roads
+      if (Math.abs(wz - (BRIDGE_Z + Math.sin(wx * 0.045) * 0.85)) < 4.5 && Math.abs(wx) < 55) return false;
+      // Square
+      if (Math.hypot(wx - 8.5, wz - 2.0) < 12) return false;
+      // Existing buildings
+      for (const b of st.buildings) {
+        const bp = simToWorld(b.x, b.y);
+        if (Math.hypot(wx - bp.x, wz - bp.z) < 9.5) return false;
+      }
+      // Build plots
+      for (const p of st.plots) {
+        const pp = simToWorld(p.x, p.y);
+        if (Math.hypot(wx - pp.x, wz - pp.z) < 7.2) return false;
+      }
+      return true;
+    };
+
+    for (let i = 0; i < 210; i++) {
+      const ang = rand(i * 3.1) * Math.PI * 2;
+      const rad = 24 + rand(i * 7.7) * 76;
+      const wx = Math.cos(ang) * rad * 1.15;
+      const wz = Math.sin(ang) * rad * 0.86;
+      if (!isClearOfVillage(wx, wz)) continue;
+      const wy = groundHeightAt(wx, wz);
+      const scale = 0.82 + rand(i * 11.3) * 0.65;
+      _euler.set(0, rand(i * 5.2) * Math.PI * 2, 0);
+      _quat.setFromEuler(_euler);
+      _v3.set(wx, wy, wz);
+      _v3B.setScalar(scale);
+      _mat4.compose(_v3, _quat, _v3B);
+      if (i % 2 === 0) {
+        pineTransforms.push(_mat4.clone());
+        this.pinePositions.push(_v3.clone());
+      } else {
+        oakTransforms.push(_mat4.clone());
+        this.oakPositions.push(_v3.clone());
+      }
+    }
+
+    // Shared trunk instanced mesh
+    const allPos = [...pineTransforms, ...oakTransforms];
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.9, 7);
+    trunkGeo.translate(0, 1.45, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3320, roughness: 0.94 });
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, allPos.length);
+    trunks.castShadow = !this.isSoftwareGl;
+    trunks.receiveShadow = true;
+    allPos.forEach((m, idx) => trunks.setMatrixAt(idx, m));
+    trunks.instanceMatrix.needsUpdate = true;
+    trunks.computeBoundingSphere();
+    this.scene.add(trunks);
+
+    // Multi-tiered stylized pine canopy geometry
+    const pineGeo = new THREE.ConeGeometry(2.15, 5.2, 8);
+    pineGeo.translate(0, 4.3, 0);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    this.pineCanopy = new THREE.InstancedMesh(pineGeo, pineMat, pineTransforms.length);
+    this.pineCanopy.castShadow = !this.isSoftwareGl;
+    this.pineCanopy.receiveShadow = true;
+    pineTransforms.forEach((m, idx) => {
+      this.pineCanopy.setMatrixAt(idx, m);
+      this.pineCanopy.setColorAt(idx, _color.setHex(0x2d5336).offsetHSL(0, 0, (rand(idx) - 0.5) * 0.08));
+    });
+    this.pineCanopy.instanceMatrix.needsUpdate = true;
+    if (this.pineCanopy.instanceColor) this.pineCanopy.instanceColor.needsUpdate = true;
+    this.pineCanopy.computeBoundingSphere();
+    this.scene.add(this.pineCanopy);
+
+    // Layered broad oak canopy
+    const oakGeo = new THREE.DodecahedronGeometry(2.35, 1);
+    oakGeo.scale(1.08, 0.85, 1.0);
+    oakGeo.translate(0, 4.1, 0);
+    const oakMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+    this.oakCanopy = new THREE.InstancedMesh(oakGeo, oakMat, oakTransforms.length);
+    this.oakCanopy.castShadow = !this.isSoftwareGl;
+    this.oakCanopy.receiveShadow = true;
+    oakTransforms.forEach((m, idx) => {
+      this.oakCanopy.setMatrixAt(idx, m);
+      this.oakCanopy.setColorAt(idx, _color.setHex(0x4b7738).offsetHSL((rand(idx) - 0.5) * 0.04, 0, (rand(idx * 2) - 0.5) * 0.08));
+    });
+    this.oakCanopy.instanceMatrix.needsUpdate = true;
+    if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
+    this.oakCanopy.computeBoundingSphere();
+    this.scene.add(this.oakCanopy);
+  }
+
+  private updateForestSeasonColors(season: Season) {
+    for (let i = 0; i < this.pinePositions.length; i++) {
+      if (season === 'Winter') _color.setHex(0x526b6e);
+      else _color.setHex(0x2d5336).offsetHSL(0, 0, Math.sin(i * 3.7) * 0.04);
+      this.pineCanopy.setColorAt(i, _color);
+    }
+    if (this.pineCanopy.instanceColor) this.pineCanopy.instanceColor.needsUpdate = true;
+
+    for (let i = 0; i < this.oakPositions.length; i++) {
+      if (season === 'Winter') _color.setHex(0xa8b4bc);
+      else if (season === 'Autumn') _color.setHex(i % 3 === 0 ? 0xb4522e : i % 3 === 1 ? 0xc88a32 : 0x8f4e2a);
+      else if (season === 'Summer') _color.setHex(0x3f6b2e).offsetHSL(0, 0, Math.sin(i * 2.1) * 0.05);
+      else _color.setHex(0x55873e).offsetHSL(0, 0, Math.sin(i * 2.1) * 0.05);
+      this.oakCanopy.setColorAt(i, _color);
+    }
+    if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
+  }
+
+  private buildPlotMarkers() {
+    for (const p of this.worldRef.current.plots) {
+      const wp = simToWorld(p.x, p.y);
+      const wy = groundHeightAt(wp.x, wp.z);
+      const marker = new THREE.Mesh(
+        new THREE.RingGeometry(2.0, 2.55, 24),
+        new THREE.MeshBasicMaterial({ color: 0xe6b85c, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+      );
+      marker.rotation.x = -Math.PI / 2;
+      marker.position.set(wp.x, wy + 0.14, wp.z);
+      marker.visible = false;
+      marker.userData.plotId = p.id;
+      this.scene.add(marker);
+      this.plotMarkers.set(p.id, marker);
+    }
+  }
+
+  private buildWeatherSystem() {
+    const count = 420;
+    this.weatherPositions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      this.weatherPositions[i * 3] = (Math.random() - 0.5) * 90;
+      this.weatherPositions[i * 3 + 1] = Math.random() * 34;
+      this.weatherPositions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    this.weatherGeo = new THREE.BufferGeometry();
+    this.weatherGeo.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
+    this.weatherMat = new THREE.PointsMaterial({ color: 0xe0eef8, size: 0.28, transparent: true, opacity: 0.75 });
+    this.weatherPoints = new THREE.Points(this.weatherGeo, this.weatherMat);
+    this.weatherPoints.visible = false;
+    this.scene.add(this.weatherPoints);
+  }
+
+  public focusVillager(id: string) {
+    const v = this.worldRef.current.villagers.find((x) => x.id === id && x.alive);
+    if (!v) return;
+    const wp = simToWorld(v.x, v.y);
+    const wy = groundHeightAt(wp.x, wp.z);
+    this.cameraGoalTarget = new THREE.Vector3(wp.x, wy + 1.0, wp.z);
+    this.cameraGoalPos = new THREE.Vector3(wp.x + 8, wy + 9.5, wp.z + 13.5);
+  }
+
+  public resetCamera() {
+    this.cameraGoalTarget = new THREE.Vector3(6, 0.6, 1);
+    this.cameraGoalPos = new THREE.Vector3(16, 36, 56);
+  }
+
+  private syncWorldEntities(st: WorldState, dt: number) {
+    // 1. Season & Day-Night Sky / Lighting
+    const isNight = st.hour >= 19.3 || st.hour < 5.6;
+    if (this.lastSeasonApplied !== st.season) {
+      this.lastSeasonApplied = st.season;
+      this.paintTerrainForSeason(st.season);
+      this.updateForestSeasonColors(st.season);
+    }
+    this.mats.updateSeasonAndTime(st.season, isNight);
+
+    // Sun angle & color temperature across 24-hour cycle
+    const dayPhase = Math.max(0, Math.sin(((st.hour - 5) / 15) * Math.PI));
+    const sunsetFactor = Math.max(0, 1 - Math.abs(st.hour - 18.2) / 2.2) + Math.max(0, 1 - Math.abs(st.hour - 6.6) / 1.8);
+    if (isNight) {
+      _color.setHex(0x1f2a42);
+      this.sunLight.intensity = 0.45;
+      this.sunLight.color.setHex(0x9fb8e8);
+      this.hemiLight.intensity = 0.38;
+      this.lampLights.forEach((l) => (l.intensity = 6.5));
+    } else if (sunsetFactor > 0.35) {
+      _color.setHex(0xc99c72);
+      this.sunLight.intensity = 1.65;
+      this.sunLight.color.setHex(0xffb878);
+      this.hemiLight.intensity = 0.68;
+      this.lampLights.forEach((l) => (l.intensity = sunsetFactor * 4));
+    } else {
+      _color.setHex(st.season === 'Winter' ? 0xcad6df : st.weather === 'Overcast' || st.weather === 'Rain' ? 0x9faeb5 : 0xc5d8e2);
+      this.sunLight.intensity = 1.8 + dayPhase * 0.7;
+      this.sunLight.color.setHex(st.weather === 'Storm' ? 0xcfd6de : 0xfff0cc);
+      this.hemiLight.intensity = 0.85;
+      this.lampLights.forEach((l) => (l.intensity = 0));
+    }
+    this.scene.background = _color;
+    this.fog.color.copy(_color);
+
+    // 2. Buildings sync
+    for (const b of st.buildings) {
+      let rig = this.buildingRigs.get(b.id);
+      if (!rig) {
+        rig = buildBuildingMesh(b, this.mats);
+        const wp = simToWorld(b.x, b.y);
+        const wy = groundHeightAt(wp.x, wp.z);
+        rig.group.position.set(wp.x, wy, wp.z);
+        this.scene.add(rig.group);
+        this.buildingRigs.set(b.id, rig);
+      }
+
+      // Roof snow visibility
+      const isSnow = st.season === 'Winter';
+      for (const sm of rig.roofSnowMeshes) sm.visible = isSnow;
+
+      // Dynamic manor banner flutter
+      if (rig.banner) {
+        rig.banner.rotation.y = Math.sin(this.elapsed * 3.1) * 0.22;
+      }
+
+      // Brazier flame flicker
+      if (rig.brazierFlame) {
+        rig.brazierFlame.scale.y = 0.85 + Math.sin(this.elapsed * 12) * 0.25;
+        (rig.brazierFlame.material as THREE.MeshBasicMaterial).color.setHex(st.raiders.length > 0 ? 0xff4030 : 0xff9f38);
+      }
+
+      // Dynamic farm wheat growth
+      if (rig.cropRows && rig.cropMat) {
+        const g = b.cropGrowth ?? 0.4;
+        for (const row of rig.cropRows) {
+          row.scale.y = 0.22 + g * 1.15;
+          row.position.y = 0.14 + g * 0.35;
+        }
+        rig.cropMat.color.setHex(isSnow ? 0xbdc7ce : g < 0.45 ? 0x5c9642 : g < 0.78 ? 0xb7a645 : 0xdcb543);
+      }
+
+      // Chimney smoke puffs
+      if (
+        (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor') &&
+        Math.random() < dt * 1.4 &&
+        this.smokePuffs.length < 38
+      ) {
+        const m = new THREE.Mesh(this.smokeGeo, this.smokeMat);
+        m.position.copy(rig.group.position).add(rig.smokeOrigin);
+        this.smokeGroup.add(m);
+        this.smokePuffs.push({ mesh: m, vx: 0.45 + Math.random() * 0.3, vy: 1.4 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.2, age: 0, maxAge: 2.8 });
+      }
+    }
+
+    // 3. Build plots markers
+    for (const p of st.plots) {
+      const m = this.plotMarkers.get(p.id);
+      if (!m) continue;
+      m.visible = Boolean(st.buildModeType) && !p.occupiedBy;
+      if (m.visible) {
+        const hovered = p.id === this.hoverPlotId;
+        m.scale.setScalar(hovered ? 1.18 : 1.0 + Math.sin(this.elapsed * 3.5) * 0.05);
+        (m.material as THREE.MeshBasicMaterial).color.setHex(hovered ? 0xffe08a : 0xe6b85c);
+      }
+    }
+
+    // 4. Gravestones in Chapel yard for departed villagers
+    const deadCount = st.villagers.filter((v) => !v.alive && v.deathCause !== 'Deserted').length;
+    while (this.renderedGraveCount < deadCount) {
+      const idx = this.renderedGraveCount;
+      const gx = 16.5 + (idx % 5) * 1.15;
+      const gz = -18.5 + Math.floor(idx / 5) * 1.35;
+      const gy = groundHeightAt(gx, gz);
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.85, 0.16), this.mats.darkStone);
+      stone.position.set(gx, gy + 0.4, gz);
+      stone.rotation.z = (Math.sin(idx * 3.3) * 0.08);
+      stone.castShadow = true;
+      this.gravesGroup.add(stone);
+      this.renderedGraveCount++;
+    }
+
+    // 5. Villagers (articulated rigs + stride animation + job swap rebuild)
+    const activeIds = new Set<string>();
+    for (const v of st.villagers) {
+      if (!v.alive) continue;
+      activeIds.add(v.id);
+      let rig = this.villagerRigs.get(v.id);
+      if (rig && (rig.jobKey !== v.job || rig.lifeStageKey !== v.lifeStage)) {
+        this.scene.remove(rig.group);
+        this.villagerRigs.delete(v.id);
+        rig = undefined;
+      }
+      if (!rig) {
+        rig = buildVillagerRig(v, this.mats);
+        this.scene.add(rig.group);
+        this.villagerRigs.set(v.id, rig);
+      }
+
+      const wp = simToWorld(v.x, v.y);
+      const wy = groundHeightAt(wp.x, wp.z);
+      const prevX = rig.group.position.x;
+      const prevZ = rig.group.position.z;
+      rig.group.position.set(wp.x, wy, wp.z);
+
+      const moveDx = wp.x - prevX;
+      const moveDz = wp.z - prevZ;
+      const moving = Math.hypot(moveDx, moveDz) > 0.004;
+      if (moving) {
+        rig.body.rotation.y = Math.atan2(moveDx, moveDz);
+        const swing = Math.sin(v.walkPhase) * 0.58;
+        rig.leftLeg.rotation.x = swing;
+        rig.rightLeg.rotation.x = -swing;
+        rig.leftArm.rotation.x = -swing * 0.7;
+        rig.rightArm.rotation.x = swing * 0.7;
+        rig.body.position.y = Math.abs(Math.sin(v.walkPhase)) * 0.07;
+      } else {
+        rig.leftLeg.rotation.x *= 0.85;
+        rig.rightLeg.rotation.x *= 0.85;
+        rig.leftArm.rotation.x *= 0.85;
+        rig.rightArm.rotation.x *= 0.85;
+        rig.body.position.y = Math.sin(this.elapsed * 2 + v.x) * 0.02;
+      }
+
+      rig.selectRing.visible = v.id === st.selectedVillagerId;
+      rig.statusOrb.visible = v.disease !== 'Healthy' || v.hunger < 25;
+      if (rig.statusOrb.visible) {
+        rig.statusOrb.rotation.y += dt * 2.5;
+        (rig.statusOrb.material as THREE.MeshStandardMaterial).color.setHex(v.disease !== 'Healthy' ? 0xd9483b : 0xe5a23c);
+      }
+      rig.tunicMat.emissive.setHex(v.hitFlash > 0 ? 0xffffff : 0x000000);
+      rig.tunicMat.emissiveIntensity = v.hitFlash * 0.9;
+    }
+    for (const [id, rig] of this.villagerRigs.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(rig.group);
+        this.villagerRigs.delete(id);
+      }
+    }
+
+    // 6. Raiders (Bandits & Wolves)
+    const activeRaiders = new Set<string>();
+    for (const r of st.raiders) {
+      activeRaiders.add(r.id);
+      let rig = this.raiderRigs.get(r.id);
+      if (!rig) {
+        rig = buildRaiderRig(r, this.mats);
+        this.scene.add(rig.group);
+        this.raiderRigs.set(r.id, rig);
+      }
+      const wp = simToWorld(r.x, r.y);
+      const wy = groundHeightAt(wp.x, wp.z);
+      const dx = wp.x - rig.group.position.x;
+      const dz = wp.z - rig.group.position.z;
+      rig.group.position.set(wp.x, wy, wp.z);
+      if (Math.hypot(dx, dz) > 0.004) rig.group.rotation.y = Math.atan2(dx, dz);
+
+      const swing = Math.sin(r.walkPhase) * 0.65;
+      rig.limbs.forEach((l, idx) => {
+        l.rotation.x = idx % 2 === 0 ? swing : -swing;
+      });
+      const pct = Math.max(0.02, r.hp / r.maxHp);
+      rig.hpBarFill.scale.x = pct;
+      rig.bodyMats.forEach((m) => {
+        m.emissive.setHex(r.hitFlash > 0 ? 0xffffff : 0x000000);
+        m.emissiveIntensity = r.hitFlash * 0.85;
+      });
+    }
+    for (const [id, rig] of this.raiderRigs.entries()) {
+      if (!activeRaiders.has(id)) {
+        this.scene.remove(rig.group);
+        this.raiderRigs.delete(id);
+      }
+    }
+
+    // 7. Update chimney smoke puffs
+    for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
+      const sp = this.smokePuffs[i];
+      sp.age += dt;
+      sp.mesh.position.x += sp.vx * dt;
+      sp.mesh.position.y += sp.vy * dt;
+      sp.mesh.position.z += sp.vz * dt;
+      sp.mesh.scale.setScalar(1 + sp.age * 0.95);
+      if (sp.age >= sp.maxAge) {
+        this.smokeGroup.remove(sp.mesh);
+        this.smokePuffs.splice(i, 1);
+      }
+    }
+
+    // 8. Water shimmer
+    this.waterMesh.position.y = Math.sin(this.elapsed * 1.4) * 0.03;
+
+    // 9. 3D Weather particles
+    const wMode = st.weather === 'Snow' ? 'snow' : st.weather === 'Rain' || st.weather === 'Storm' ? 'rain' : 'none';
+    if (wMode !== this.currentWeatherMode) {
+      this.currentWeatherMode = wMode;
+      this.weatherPoints.visible = wMode !== 'none';
+      this.weatherMat.color.setHex(wMode === 'snow' ? 0xf2f7fb : 0xaad0e6);
+      this.weatherMat.size = wMode === 'snow' ? 0.36 : 0.18;
+    }
+    if (this.weatherPoints.visible) {
+      const fall = wMode === 'snow' ? 3.8 : 22;
+      for (let i = 0; i < this.weatherPositions.length; i += 3) {
+        this.weatherPositions[i + 1] -= fall * dt;
+        this.weatherPositions[i] += (wMode === 'snow' ? Math.sin(this.elapsed + i) * 0.8 : -4) * dt;
+        if (this.weatherPositions[i + 1] < 0) this.weatherPositions[i + 1] = 32;
+        if (this.weatherPositions[i] < -45) this.weatherPositions[i] = 45;
+      }
+      this.weatherGeo.attributes.position.needsUpdate = true;
+    }
+  }
+
+  private emitSpeechBubbles(st: WorldState) {
+    const items: SpeechOverlayItem[] = [];
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    for (const v of st.villagers) {
+      if (!v.alive || !v.speechBubble || v.speechTimer <= 0) continue;
+      const rig = this.villagerRigs.get(v.id);
+      if (!rig) continue;
+      _v3.copy(rig.group.position);
+      _v3.y += v.lifeStage === 'Child' ? 1.85 : 2.55;
+      _v3.project(this.camera);
+      if (_v3.z < 1 && _v3.x >= -0.95 && _v3.x <= 0.95 && _v3.y >= -0.9 && _v3.y <= 0.9) {
+        items.push({
+          id: v.id,
+          text: v.speechBubble,
+          x: (_v3.x * 0.5 + 0.5) * w,
+          y: (-_v3.y * 0.5 + 0.5) * h,
+        });
+      }
+    }
+    this.callbacks.onSpeechUpdate(items);
+  }
+
+  private scheduleNext() {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.UNSIGNALED) {
+          this.frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.frameId = window.setTimeout(() => this.tick(), 80);
+        }
+      };
+      this.frameId = window.setTimeout(poll, 5);
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private tick() {
+    if (this.disposed) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+    this.elapsed += dt;
+
+    const st = this.worldRef.current;
+    tickSimulation(st, dt);
+
+    // WASD camera pan
+    if (st.screen === 'PLAYING' && this.keysHeld.size > 0) {
+      const panSpeed = 24 * dt;
+      const fwd = _v3.set(0, 0, 0);
+      this.camera.getWorldDirection(fwd);
+      fwd.y = 0;
+      fwd.normalize();
+      const right = _v3B.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
+      if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) {
+        this.camera.position.addScaledVector(fwd, panSpeed);
+        this.controls.target.addScaledVector(fwd, panSpeed);
+      }
+      if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) {
+        this.camera.position.addScaledVector(fwd, -panSpeed);
+        this.controls.target.addScaledVector(fwd, -panSpeed);
+      }
+      if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) {
+        this.camera.position.addScaledVector(right, panSpeed);
+        this.controls.target.addScaledVector(right, panSpeed);
+      }
+      if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) {
+        this.camera.position.addScaledVector(right, -panSpeed);
+        this.controls.target.addScaledVector(right, -panSpeed);
+      }
+    }
+
+    // Smooth camera focus damping
+    if (this.cameraGoalTarget && this.cameraGoalPos) {
+      const k = 1 - Math.exp(-5.5 * dt);
+      this.controls.target.lerp(this.cameraGoalTarget, k);
+      this.camera.position.lerp(this.cameraGoalPos, k);
+      if (this.camera.position.distanceTo(this.cameraGoalPos) < 0.25) {
+        this.cameraGoalTarget = null;
+        this.cameraGoalPos = null;
+      }
+    }
+
+    this.controls.update();
+
+    // Gentle camera shake on combat impacts
+    if (st.shakeIntensity > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * st.shakeIntensity * 0.08;
+      this.camera.position.y += (Math.random() - 0.5) * st.shakeIntensity * 0.06;
+    }
+
+    this.syncWorldEntities(st, dt);
+    this.renderer.render(this.scene, this.camera);
+
+    this.uiAccum += dt;
+    if (this.uiAccum >= 0.35 && st.screen === 'PLAYING') {
+      this.uiAccum = 0;
+      this.callbacks.onUiTick();
+    }
+
+    this.speechAccum += dt;
+    if (this.speechAccum >= 0.08 && st.screen === 'PLAYING') {
+      this.speechAccum = 0;
+      this.emitSpeechBubbles(st);
+    }
+
+    this.scheduleNext();
+  }
+
+  private onResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    soundEngine.unlock();
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    const st = this.worldRef.current;
+    if (!st.buildModeType) {
+      this.hoverPlotId = null;
+      return;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_ndc, this.camera);
+    const meshes = Array.from(this.plotMarkers.values()).filter((m) => m.visible);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    this.hoverPlotId = hits.length > 0 ? String(hits[0].object.userData.plotId) : null;
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 6) return;
+    const st = this.worldRef.current;
+    if (st.screen !== 'PLAYING') return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_ndc, this.camera);
+
+    if (st.buildModeType) {
+      const meshes = Array.from(this.plotMarkers.values()).filter((m) => m.visible);
+      const hits = this.raycaster.intersectObjects(meshes, false);
+      if (hits.length > 0) {
+        const pid = String(hits[0].object.userData.plotId);
+        const res = constructBuilding(st, pid, st.buildModeType);
+        this.callbacks.onBuildResult(res.ok, res.reason);
+      } else {
+        this.callbacks.onBuildResult(false, 'Click one of the golden ring plots in the village.');
+      }
+      return;
+    }
+
+    const proxies = Array.from(this.villagerRigs.values()).map((r) => r.hitProxy);
+    const hits = this.raycaster.intersectObjects(proxies, false);
+    if (hits.length > 0) {
+      const vid = String(hits[0].object.userData.villagerId);
+      soundEngine.playSelect();
+      this.callbacks.onSelectVillager(vid);
+    } else {
+      this.callbacks.onSelectVillager(null);
+    }
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    this.keysHeld.add(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keysHeld.delete(e.code);
+  };
+
+  private onBlur = () => {
+    this.keysHeld.clear();
+  };
+
+  private bindEvents() {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.onPointerDown);
+    dom.addEventListener('pointermove', this.onPointerMove);
+    dom.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('webglcontextlost', (ev) => ev.preventDefault());
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.onPointerDown);
+    dom.removeEventListener('pointermove', this.onPointerMove);
+    dom.removeEventListener('pointerup', this.onPointerUp);
+    this.controls.dispose();
+    this.mats.dispose();
+    this.renderer.dispose();
+    if (dom.parentNode === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}

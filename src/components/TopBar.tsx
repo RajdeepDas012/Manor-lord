@@ -1,0 +1,180 @@
+import {
+  Cloud,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  Coins,
+  FastForward,
+  Heart,
+  Pause,
+  Play,
+  Save,
+  Sun,
+  Users,
+  Volume2,
+  VolumeX,
+  Wheat,
+  AlertTriangle,
+} from 'lucide-react';
+import { CHARTER_RANKS } from '../game/data';
+import { getHousingCapacity, getLivingVillagers, getTotalFood, getVillageMorale } from '../game/simulation';
+import { WorldState } from '../game/types';
+
+interface TopBarProps {
+  state: WorldState;
+  muted: boolean;
+  onSetSpeed: (speed: 0 | 1 | 2 | 4) => void;
+  onSkipSeason: () => void;
+  onToggleMute: () => void;
+  onSave: () => void;
+  onOpenPause: () => void;
+}
+
+function WeatherGlyph({ weather }: { weather: WorldState['weather'] }) {
+  if (weather === 'Rain') return <CloudRain className="w-3.5 h-3.5 text-[#8cc2d9]" />;
+  if (weather === 'Storm') return <CloudLightning className="w-3.5 h-3.5 text-[#f2c15d]" />;
+  if (weather === 'Snow' || weather === 'Frost') return <CloudSnow className="w-3.5 h-3.5 text-[#d6e4ee]" />;
+  if (weather === 'Overcast') return <Cloud className="w-3.5 h-3.5 text-[#b8b3a8]" />;
+  return <Sun className="w-3.5 h-3.5 text-[#e5b557]" />;
+}
+
+export function TopBar({
+  state,
+  muted,
+  onSetSpeed,
+  onSkipSeason,
+  onToggleMute,
+  onSave,
+  onOpenPause,
+}: TopBarProps) {
+  const living = getLivingVillagers(state).length;
+  const cap = getHousingCapacity(state);
+  const food = getTotalFood(state);
+  const morale = getVillageMorale(state);
+  const rankName = CHARTER_RANKS[state.rankIndex]?.name ?? 'Hamlet';
+  const totalDebt = state.loans.reduce((s, l) => s + l.remaining, 0);
+
+  return (
+    <header className="h-12 w-full bg-[#1b1611]/95 border-b border-[#594936]/75 px-4 flex items-center justify-between gap-4 text-xs z-20 shrink-0">
+      {/* Left: Date, Weather & Rank */}
+      <div className="flex items-center gap-3 min-w-0">
+        <span
+          className="text-sm font-semibold text-[#f3e7d0] whitespace-nowrap shrink-0"
+          style={{ fontFamily: 'var(--font-display)' }}
+        >
+          {rankName}
+        </span>
+        <span className="text-[#6d5b46]" aria-hidden="true">·</span>
+        <span className="tabular-nums text-[#e6d7ba] whitespace-nowrap shrink-0">
+          {state.season} {state.day}, {state.year}
+        </span>
+        <span className="text-[#6d5b46]" aria-hidden="true">·</span>
+        <span className="flex items-center gap-1.5 text-[#d7c8ac] whitespace-nowrap shrink-0">
+          <WeatherGlyph weather={state.weather} />
+          <span>{state.weather}</span>
+          <span className="tabular-nums text-[#a99b82]">{state.temperatureC}°C</span>
+        </span>
+      </div>
+
+      {/* Center: Core Estate Readouts (unboxed, zero pills) */}
+      <div className="hidden lg:flex items-center gap-5 tabular-nums">
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Treasury Crowns">
+          <Coins className="w-3.5 h-3.5 text-[#d4a24c]" />
+          <span className={state.treasury < 0 ? 'text-[#f0766d] font-semibold' : 'text-[#f5e3ba] font-medium'}>
+            {Math.round(state.treasury)}c
+          </span>
+          {totalDebt > 0 && (
+            <span className="text-[#d9876d] text-[11px]">(debt {Math.round(totalDebt)}c)</span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Total Grain & Bread Food">
+          <Wheat className="w-3.5 h-3.5 text-[#b9a556]" />
+          <span className={food < living * 2 ? 'text-[#f0766d] font-semibold' : 'text-[#e8d9bc]'}>
+            {food}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Living Population / Housing Capacity">
+          <Users className="w-3.5 h-3.5 text-[#9eb59c]" />
+          <span className="text-[#e8d9bc]">
+            {living}/{cap}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Average Village Morale">
+          <Heart className="w-3.5 h-3.5 text-[#cf7f73]" />
+          <span className={morale < 45 ? 'text-[#f0766d] font-semibold' : 'text-[#e8d9bc]'}>
+            {morale}%
+          </span>
+        </div>
+
+        {state.raiders.length > 0 && (
+          <div className="flex items-center gap-1.5 text-[#f87171] font-semibold whitespace-nowrap">
+            <AlertTriangle className="w-3.5 h-3.5" />
+            <span>Raid ({state.raiders.length})</span>
+          </div>
+        )}
+      </div>
+
+      {/* Right: Simulation Speed & Actions */}
+      <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center bg-[#282019] border border-[#4f4030] rounded-sm p-0.5">
+          {([0, 1, 2, 4] as const).map((sp) => {
+            const active = state.speed === sp;
+            return (
+              <button
+                key={sp}
+                type="button"
+                onClick={() => onSetSpeed(sp)}
+                title={sp === 0 ? 'Pause (Space)' : `Speed ${sp}x`}
+                className={`px-2 py-1 text-[11px] font-medium tabular-nums rounded-sm transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                  active ? 'bg-[#d4a24c] text-[#1a140f]' : 'text-[#c9b99e] hover:text-[#f6ecd7]'
+                }`}
+              >
+                {sp === 0 ? <Pause className="w-3 h-3" /> : sp === 1 ? <Play className="w-3 h-3" /> : null}
+                {sp === 0 ? '' : `${sp}x`}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onSkipSeason}
+          title="Advance quickly to next season"
+          className="px-2.5 py-1.5 bg-[#282019] hover:bg-[#362c22] border border-[#4f4030] text-[#e5d5b7] rounded-sm transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
+        >
+          <FastForward className="w-3.5 h-3.5 text-[#d4a24c]" />
+          <span className="hidden sm:inline">Season</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleMute}
+          title={muted ? 'Unmute Audio' : 'Mute Audio'}
+          className="p-1.5 text-[#c9b99e] hover:text-[#f6ecd7] cursor-pointer"
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={onSave}
+          title="Save Dynasty"
+          className="p-1.5 text-[#c9b99e] hover:text-[#f6ecd7] cursor-pointer"
+        >
+          <Save className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenPause}
+          className="px-2.5 py-1 text-[#d7c8ac] hover:text-[#f6ecd7] border border-[#4f4030] rounded-sm cursor-pointer whitespace-nowrap"
+        >
+          Menu
+        </button>
+      </div>
+    </header>
+  );
+}

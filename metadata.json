@@ -1,0 +1,6 @@
+{
+  "name": "Aldervale Manor",
+  "description": "A realistic medieval village lord and dynasty simulator featuring aging villagers, daily needs, dynamic economy, banking, weather cycles, mercenaries, and intelligent AI townsfolk.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
