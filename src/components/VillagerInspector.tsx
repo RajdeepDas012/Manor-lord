@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Gift, HeartPulse, Send, X } from 'lucide-react';
-import { ASSIGNABLE_JOBS, JOB_DEFS } from '../game/data';
+import { Brain, Gift, HeartPulse, Send, Sparkles, X } from 'lucide-react';
+import { ASSIGNABLE_JOBS, JOB_DEFS, TALENT_DEFS } from '../game/data';
 import { getMentalState } from '../game/simulation';
 import { JobId, Villager, WorldState } from '../game/types';
 
@@ -64,13 +64,22 @@ export function VillagerInspector({
   const father = villager.fatherId ? state.villagers.find((v) => v.id === villager.fatherId) : undefined;
   const mother = villager.motherId ? state.villagers.find((v) => v.id === villager.motherId) : undefined;
 
-  async function handleSend() {
-    const trimmed = message.trim();
+  async function handleSend(presetText?: string) {
+    const trimmed = (presetText ?? message).trim();
     if (!trimmed || sending) return;
     setSending(true);
     setErrorMsg(null);
 
     try {
+      const talentsPayload = (villager.talents ?? []).map((t) => ({
+        tier: t.tier,
+        label: TALENT_DEFS[t.id].label,
+        summary: TALENT_DEFS[t.id].summary,
+      }));
+      const activeBuilds = state.buildings
+        .filter((b) => !b.built)
+        .map((b) => `${b.name} (${Math.round(b.buildProgress)}%)`);
+
       const res = await fetch('/api/npc/converse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -99,6 +108,8 @@ export function VillagerInspector({
             spouseName: spouse ? `${spouse.name} ${spouse.surname}` : '',
             childrenCount: villager.childrenIds.length,
             lastMemory: villager.lastMemory,
+            talents: talentsPayload,
+            brain: villager.brain,
           },
           village: {
             year: state.year,
@@ -114,6 +125,8 @@ export function VillagerInspector({
             unrest: state.unrest,
             raidActive: state.raiders.length > 0,
             recentDecree: state.lastDecree,
+            craftedTools: state.craftedTools ?? 0,
+            activeBuilds,
           },
           lord: {
             name: state.lord.name,
@@ -218,6 +231,26 @@ export function VillagerInspector({
               )}
             </div>
           )}
+
+          {/* Natural Talents */}
+          {villager.talents && villager.talents.length > 0 && (
+            <div className="pt-1.5 space-y-1">
+              {villager.talents.map((t, idx) => {
+                const def = TALENT_DEFS[t.id];
+                const tierColor =
+                  t.tier === 'Master' ? 'text-[#f6d07a]' : t.tier === 'Skilled' ? 'text-[#a8d6a3]' : 'text-[#cbbba0]';
+                return (
+                  <div key={idx} className="flex items-start gap-1.5 text-[11px]">
+                    <Sparkles className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${tierColor}`} />
+                    <div>
+                      <span className={`font-medium ${tierColor}`}>{t.tier} {def.label}</span>
+                      <span className="text-[#9e8e75]"> · {def.summary}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Real-Life Needs */}
@@ -270,16 +303,43 @@ export function VillagerInspector({
           </button>
         </div>
 
+        {/* NPC Mind & Rolling Memory */}
+        {villager.brain && (
+          <div className="pt-2 border-t border-[#3a2f23] space-y-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 text-[#e9d8b8] font-semibold">
+              <Brain className="w-3.5 h-3.5 text-[#d4a24c]" />
+              <span>Inner Mind</span>
+              <span className="ml-auto font-normal text-[#c9b38c]">
+                {villager.brain.mood} · {villager.brain.opinion} of Lord
+              </span>
+            </div>
+            <div className="text-[#b8a589]">
+              Goal: <span className="text-[#efe2c6]">{villager.brain.personalGoal}</span>
+            </div>
+            <div className="text-[#b8a589]">
+              Gossip: <span className="italic text-[#dfd0b4]">“{villager.brain.gossipTopic}”</span>
+            </div>
+            {villager.brain.recentSocialPartner && (
+              <div className="text-[#a5947a]">
+                Last spoke with <span className="text-[#e6d6b8]">{villager.brain.recentSocialPartner}</span>
+              </div>
+            )}
+            {villager.brain.memories.length > 0 && (
+              <ul className="pt-1 space-y-0.5 text-[10.5px] text-[#9f8f76] list-disc list-inside">
+                {villager.brain.memories.slice(0, 3).map((mem, i) => (
+                  <li key={i} className="truncate" title={mem}>{mem}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Direct AI Conversation */}
         <div className="pt-2 border-t border-[#3a2f23] space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-[#e9d8b8]">Speak with {villager.name}</h3>
-            <span className="text-[11px] text-[#a59378]">Dynamic NPC</span>
+            <span className="text-[11px] text-[#a59378]">Living NPC</span>
           </div>
-
-          <p className="text-[11px] italic text-[#b5a387]">
-            Memory: “{villager.lastMemory}”
-          </p>
 
           <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
             {villager.chatHistory.length === 0 ? (
@@ -316,8 +376,27 @@ export function VillagerInspector({
         </div>
       </div>
 
-      {/* Message Input Bar */}
-      <div className="p-3 border-t border-[#46392a] bg-[#1a1510]">
+      {/* Message Input Bar + Quick Lord Prompts */}
+      <div className="p-3 border-t border-[#46392a] bg-[#1a1510] space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            'How are you coping?',
+            'Praise your craft',
+            'Any town gossip?',
+            'Taxes & wages',
+            'Urge the build',
+          ].map((promptLabel) => (
+            <button
+              key={promptLabel}
+              type="button"
+              disabled={sending}
+              onClick={() => void handleSend(promptLabel)}
+              className="px-2 py-1 text-[10.5px] bg-[#2a221a] hover:bg-[#382e24] disabled:opacity-45 border border-[#4e3f2f] text-[#e3d2b5] rounded-sm cursor-pointer transition-colors"
+            >
+              {promptLabel}
+            </button>
+          ))}
+        </div>
         <div className="flex items-center gap-2">
           <input
             type="text"

@@ -3,33 +3,54 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Landmark, ScrollText, Shield, Users } from 'lucide-react';
+import { Compass, Hammer, Landmark, ScrollText, UserPlus, Users } from 'lucide-react';
+import { AccountModal } from './components/AccountModal';
 import { LedgerDrawer, LedgerTab } from './components/LedgerDrawer';
 import { StoryEventModal } from './components/StoryEventModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopBar } from './components/TopBar';
 import { VillagerInspector } from './components/VillagerInspector';
 import { soundEngine } from './game/audio';
-import { BUILDING_BLUEPRINTS } from './game/data';
 import {
+  LocalSaveSummary,
+  LocalSlotId,
+  deleteLocalSaveSlot,
+  exportSaveToDeviceFile,
+  importSaveFromDeviceFile,
+  listLocalSaves,
+  loadGameFromLocalSlot,
+  saveGameToLocalSlot,
+} from './game/localSave';
+import { BUILDING_BLUEPRINTS } from './game/data';
+import { auth, getAuthErrorMessage, signInWithGoogle, signOutAccount } from './game/firebase';
+import {
+  addMemory,
   assignJob,
   bankReserveAction,
   clearSavedGame,
+  craftRecipe,
   createInitialState,
   getMentalState,
   grantBonus,
   hasSavedGame,
   hireGuard,
   hostFestival,
+  hydrateWorldState,
   loadSavedGame,
+  recruitCandidate,
+  refreshRecruitBoard,
   repayLoan,
   resolveStoryChoice,
+  rushBuilding,
   saveGame,
   skipToNextSeason,
   takeLoan,
   tradeCommodity,
   treatVillager,
+  updateNpcBrain,
+  upgradeBuilding,
 } from './game/simulation';
 import { SpeechOverlayItem, VillageEngine3D } from './game/three/VillageEngine3D';
 import { BuildingType, CommodityId, JobId, StoryChoice, StoryEvent, TaxPolicy, WorldState } from './game/types';
@@ -49,11 +70,34 @@ export default function App() {
   const [speechBubbles, setSpeechBubbles] = useState<SpeechOverlayItem[]>([]);
   const toastTimerRef = useRef<number | null>(null);
 
+  // Google Auth & Device Save state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [deviceSaves, setDeviceSaves] = useState<LocalSaveSummary[]>(() => listLocalSaves(null));
+  const [authBusy, setAuthBusy] = useState(false);
+  const [activeSlot, setActiveSlot] = useState<LocalSlotId>('slot-1');
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const refreshDeviceSaves = useCallback((email?: string | null) => {
+    setDeviceSaves(listLocalSaves(email));
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      setSaveError(null);
+      refreshDeviceSaves(nextUser?.email ?? null);
+    });
+    return unsub;
+  }, [refreshDeviceSaves]);
 
   // Mount isolated 3D Three.js WebGL scene once
   useEffect(() => {
@@ -67,7 +111,7 @@ export default function App() {
       },
       onBuildResult: (ok, reason) => {
         if (!ok && reason) showToast(reason);
-        else showToast('3D Structure constructed.');
+        else showToast('Foundation laid! Builders dispatched to site.');
         bumpUi();
       },
       onUiTick: () => bumpUi(),
@@ -157,11 +201,123 @@ export default function App() {
     }
   };
 
-  const handleSave = () => {
-    saveGame(worldRef.current);
+  const handleSignIn = async () => {
+    setAuthBusy(true);
+    setSaveError(null);
+    try {
+      const cred = await signInWithGoogle();
+      showToast(`Signed in as ${cred.user.displayName || cred.user.email}.`);
+    } catch (err) {
+      setSaveError(getAuthErrorMessage(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    setSaveError(null);
+    try {
+      await signOutAccount();
+      showToast('Signed out of Google account.');
+    } catch (err) {
+      setSaveError(getAuthErrorMessage(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSaveToSlot = (slotId: LocalSlotId) => {
+    setSaveError(null);
+    const summary = saveGameToLocalSlot(slotId, worldRef.current, user?.email ?? null);
+    if (!summary) {
+      setSaveError('Could not save to device browser storage. Try downloading a save file instead.');
+      return;
+    }
+    setActiveSlot(slotId);
     setHasSave(true);
+    refreshDeviceSaves(user?.email ?? null);
     soundEngine.playSelect();
-    showToast('Dynasty saved to browser storage.');
+    showToast(`Saved to device storage (${slotId.replace('slot-', 'Slot ')}).`);
+  };
+
+  const handleLoadSlot = (slotId: LocalSlotId) => {
+    setSaveError(null);
+    const loaded = loadGameFromLocalSlot(slotId, user?.email ?? null);
+    if (!loaded) {
+      setSaveError('That local save slot is empty or could not be read.');
+      return;
+    }
+    soundEngine.unlock();
+    hydrateWorldState(loaded);
+    worldRef.current = loaded;
+    saveGame(loaded);
+    setHasSave(true);
+    setActiveSlot(slotId);
+    setLedgerTab(null);
+    setAccountOpen(false);
+    engineRef.current?.resetCamera();
+    soundEngine.playBell();
+    showToast(`Loaded from device storage (${slotId.replace('slot-', 'Slot ')}).`);
+    bumpUi();
+  };
+
+  const handleDeleteSlot = (slotId: LocalSlotId) => {
+    deleteLocalSaveSlot(slotId, user?.email ?? null);
+    refreshDeviceSaves(user?.email ?? null);
+    showToast(`Deleted local ${slotId.replace('slot-', 'Slot ')}.`);
+  };
+
+  const handleExportCurrentFile = () => {
+    setSaveError(null);
+    try {
+      const fileName = exportSaveToDeviceFile(worldRef.current, user?.email ?? null);
+      soundEngine.playSelect();
+      showToast(`Saved file: ${fileName}`);
+    } catch {
+      setSaveError('Could not export save file to your device.');
+    }
+  };
+
+  const handleExportSlotFile = (slotId: LocalSlotId) => {
+    setSaveError(null);
+    const slotWorld = loadGameFromLocalSlot(slotId, user?.email ?? null);
+    if (!slotWorld) {
+      setSaveError('That slot could not be exported.');
+      return;
+    }
+    const fileName = exportSaveToDeviceFile(slotWorld, user?.email ?? null);
+    soundEngine.playSelect();
+    showToast(`Saved file: ${fileName}`);
+  };
+
+  const handleImportFile = async (file: File) => {
+    setSaveError(null);
+    try {
+      const { world, accountEmail, label } = await importSaveFromDeviceFile(file);
+      soundEngine.unlock();
+      hydrateWorldState(world);
+      worldRef.current = world;
+      saveGameToLocalSlot(activeSlot, world, user?.email ?? null, label);
+      setHasSave(true);
+      refreshDeviceSaves(user?.email ?? null);
+      setLedgerTab(null);
+      setAccountOpen(false);
+      engineRef.current?.resetCamera();
+      soundEngine.playBell();
+      showToast(
+        accountEmail
+          ? `Loaded save file (${accountEmail}).`
+          : `Loaded save file: ${file.name}`
+      );
+      bumpUi();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not read save file.');
+    }
+  };
+
+  const handleSave = () => {
+    handleSaveToSlot(activeSlot);
   };
 
   const st = worldRef.current;
@@ -171,9 +327,10 @@ export default function App() {
 
   const railItems: { id: LedgerTab; label: string; icon: typeof Users }[] = [
     { id: 'people', label: 'People', icon: Users },
+    { id: 'recruit', label: 'Recruit', icon: UserPlus },
+    { id: 'town', label: 'Town & Craft', icon: Hammer },
     { id: 'economy', label: 'Economy', icon: Landmark },
     { id: 'dynasty', label: 'Dynasty', icon: ScrollText },
-    { id: 'defense', label: 'Guard & Build', icon: Shield },
   ];
 
   return (
@@ -202,7 +359,17 @@ export default function App() {
       {/* TITLE SCREEN OVERLAY */}
       {st.screen === 'TITLE' && (
         <div className="absolute inset-0 z-40">
-          <TitleScreen hasSave={hasSave} onStartNew={startNewGame} onContinue={continueGame} />
+          <TitleScreen
+            hasSave={hasSave}
+            user={user}
+            localSaveCount={deviceSaves.length}
+            onStartNew={startNewGame}
+            onContinue={continueGame}
+            onOpenAccount={() => {
+              setSaveError(null);
+              setAccountOpen(true);
+            }}
+          />
         </div>
       )}
 
@@ -213,6 +380,7 @@ export default function App() {
             <TopBar
               state={st}
               muted={muted}
+              user={user}
               onSetSpeed={(sp) => {
                 st.speed = sp;
                 bumpUi();
@@ -227,6 +395,10 @@ export default function App() {
                 soundEngine.muted = next;
               }}
               onSave={handleSave}
+              onOpenAccount={() => {
+                setSaveError(null);
+                setAccountOpen(true);
+              }}
               onOpenPause={() => {
                 st.screen = 'PAUSED';
                 bumpUi();
@@ -328,6 +500,36 @@ export default function App() {
                     else showToast(isMerc ? 'Mercenary hired.' : 'Village guard enlisted.');
                     bumpUi();
                   }}
+                  onRecruit={(recruitId) => {
+                    const res = recruitCandidate(st, recruitId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('New townsfolk recruited to Aldervale!');
+                    bumpUi();
+                  }}
+                  onRefreshRecruits={() => {
+                    const res = refreshRecruitBoard(st);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Fresh travelers arrived at the square.');
+                    bumpUi();
+                  }}
+                  onCraft={(recipeId) => {
+                    const res = craftRecipe(st, recipeId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Workshop craft completed!');
+                    bumpUi();
+                  }}
+                  onRushBuild={(bldId) => {
+                    const res = rushBuilding(st, bldId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Masons completed construction!');
+                    bumpUi();
+                  }}
+                  onUpgradeBuild={(bldId) => {
+                    const res = upgradeBuilding(st, bldId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Town building upgraded!');
+                    bumpUi();
+                  }}
                   onStartBuild={(type: BuildingType | null) => {
                     st.buildModeType = type;
                     if (type) {
@@ -417,7 +619,8 @@ export default function App() {
                     v.stress = Math.max(0, Math.min(100, v.stress + payload.stressDelta));
                     v.mentalHealth = Math.max(0, Math.min(100, v.mentalHealth + payload.mentalDelta));
                     v.mentalState = getMentalState(v.mentalHealth);
-                    v.lastMemory = payload.memory;
+                    addMemory(v, payload.memory);
+                    updateNpcBrain(st, v);
                     v.speechBubble = payload.reply.slice(0, 62) + (payload.reply.length > 62 ? '…' : '');
                     v.speechTimer = 4.8;
                     soundEngine.playSelect();
@@ -471,7 +674,24 @@ export default function App() {
                 onClick={handleSave}
                 className="w-full py-2.5 bg-[#2a221b] hover:bg-[#362c22] border border-[#564533] text-[#efe0c2] text-sm rounded-sm cursor-pointer"
               >
-                Save Dynasty
+                Quick Save to Device
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCurrentFile}
+                className="w-full py-2.5 bg-[#2a221b] hover:bg-[#362c22] border border-[#564533] text-[#e6c989] text-sm rounded-sm cursor-pointer"
+              >
+                Save File to PC / Mobile
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSaveError(null);
+                  setAccountOpen(true);
+                }}
+                className="w-full py-2.5 bg-[#2a221b] hover:bg-[#362c22] border border-[#564533] text-[#efe0c2] text-sm rounded-sm cursor-pointer"
+              >
+                Account &amp; Load Save File
               </button>
               <button
                 type="button"
@@ -514,6 +734,27 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* GOOGLE ACCOUNT & DEVICE SAVES MODAL */}
+      {accountOpen && (
+        <AccountModal
+          user={user}
+          authReady={authReady}
+          saves={deviceSaves}
+          busy={authBusy}
+          error={saveError}
+          canSaveCurrent={st.screen === 'PLAYING' || st.screen === 'PAUSED'}
+          onClose={() => setAccountOpen(false)}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onExportFile={handleExportCurrentFile}
+          onImportFile={(file) => void handleImportFile(file)}
+          onSaveSlot={handleSaveToSlot}
+          onLoadSlot={handleLoadSlot}
+          onExportSlot={handleExportSlotFile}
+          onDeleteSlot={handleDeleteSlot}
+        />
       )}
     </div>
   );

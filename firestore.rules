@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlotId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSeason(season) {
+      return season is string && season in ['Spring', 'Summer', 'Autumn', 'Winter'];
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldMap(world) {
+      return world is map
+        && world.year is number && world.year >= 1 && world.year <= 99999
+        && world.day is number && world.day >= 1 && world.day <= 365
+        && world.hour is number && world.hour >= 0 && world.hour <= 24
+        && isValidSeason(world.season)
+        && world.treasury is number
+        && world.villagers is list && world.villagers.size() <= 200
+        && (world.villagers.size() == 0 || world.villagers[0] is map)
+        && world.buildings is list && world.buildings.size() <= 80
+        && (world.buildings.size() == 0 || world.buildings[0] is map)
+        && world.plots is list && world.plots.size() <= 80
+        && (world.plots.size() == 0 || world.plots[0] is map)
+        && world.raiders is list && world.raiders.size() <= 40
+        && (world.raiders.size() == 0 || world.raiders[0] is map)
+        && world.loans is list && world.loans.size() <= 20
+        && (world.loans.size() == 0 || world.loans[0] is map)
+        && world.chronicle is list && world.chronicle.size() <= 60
+        && (world.chronicle.size() == 0 || world.chronicle[0] is map)
+        && world.commodities is map
+        && world.taxes is map
+        && world.lord is map;
+    }
+
+    function isValidGameSave(data, userId, saveId) {
+      return data.keys().hasAll([
+        'slotId',
+        'ownerId',
+        'label',
+        'lordName',
+        'year',
+        'season',
+        'day',
+        'population',
+        'treasury',
+        'score',
+        'world',
+        'createdAt',
+        'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'slotId',
+          'ownerId',
+          'label',
+          'lordName',
+          'year',
+          'season',
+          'day',
+          'population',
+          'treasury',
+          'score',
+          'world',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidSlotId(data.slotId) && data.slotId == saveId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.lordName is string && data.lordName.size() >= 1 && data.lordName.size() <= 100
+        && data.year is number && data.year >= 1 && data.year <= 99999
+        && isValidSeason(data.season)
+        && data.day is number && data.day >= 1 && data.day <= 365
+        && data.population is number && data.population >= 0 && data.population <= 500
+        && data.treasury is number
+        && data.score is number
+        && isValidWorldMap(data.world)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: Private Player Profiles (PII isolated) ---
+    match /users/{userId} {
+      allow get: if isVerified() && isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: Player Cloud Game Save Slots ---
+      match /saves/{saveId} {
+        allow get: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidSlotId(saveId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isVerified()
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidSlotId(saveId)
+          && isValidGameSave(incoming(), userId, saveId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidSlotId(saveId)
+          && isValidGameSave(incoming(), userId, saveId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().slotId == existing().slotId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label',
+            'lordName',
+            'year',
+            'season',
+            'day',
+            'population',
+            'treasury',
+            'score',
+            'world',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidSlotId(saveId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}

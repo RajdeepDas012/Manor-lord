@@ -107,6 +107,14 @@ export class VillageEngine3D {
   private weatherMat!: THREE.PointsMaterial;
   private currentWeatherMode: 'none' | 'rain' | 'snow' = 'none';
 
+  // Rich town ambiance: fluttering market flags, soaring birds & bouncing physics debris
+  private townFlags: THREE.Mesh[] = [];
+  private birds: { group: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh; radius: number; height: number; speed: number; angle: number; centerX: number; centerZ: number }[] = [];
+  private debrisGroup = new THREE.Group();
+  private debrisChips: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; rx: number; rz: number; age: number; maxAge: number }[] = [];
+  private chipGeo = new THREE.BoxGeometry(0.18, 0.08, 0.14);
+  private chipMat = new THREE.MeshStandardMaterial({ color: 0xc99c62, roughness: 0.9 });
+
   // Camera smooth focus transition
   private cameraGoalTarget: THREE.Vector3 | null = null;
   private cameraGoalPos: THREE.Vector3 | null = null;
@@ -200,10 +208,12 @@ export class VillageEngine3D {
     this.buildRiverAndBridge();
     this.buildVillageProps();
     this.buildForests();
+    this.buildBirds();
     this.buildPlotMarkers();
     this.buildWeatherSystem();
     this.scene.add(this.gravesGroup);
     this.scene.add(this.smokeGroup);
+    this.scene.add(this.debrisGroup);
 
     // Sync initial entities
     this.syncWorldEntities(this.worldRef.current, 0.016);
@@ -428,6 +438,113 @@ export class VillageEngine3D {
     sack.position.set(-0.35, 1.02, 0);
     cart.add(bed, sack);
     this.scene.add(cart);
+
+    // 4. Town Decree Noticeboard near the square
+    const nx = 11.4;
+    const nz = 1.6;
+    const ny = groundHeightAt(nx, nz);
+    const board = new THREE.Group();
+    board.position.set(nx, ny, nz);
+    board.rotation.y = -0.35;
+    for (const px of [-0.75, 0.75]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 2.2, 6), this.mats.darkTimber);
+      p.position.set(px, 1.1, 0);
+      p.castShadow = true;
+      board.add(p);
+    }
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.05, 0.14), this.mats.timber);
+    panel.position.y = 1.55;
+    panel.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.18, 0.42), this.mats.darkTimber);
+    cap.position.y = 2.2;
+    const parchment1 = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.56), this.mats.clothCream);
+    parchment1.position.set(-0.35, 1.55, 0.08);
+    const parchment2 = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.44), this.mats.clothCream);
+    parchment2.position.set(0.32, 1.58, 0.08);
+    board.add(panel, cap, parchment1, parchment2);
+    this.scene.add(board);
+
+    // 5. Timber benches around the village well
+    const benchPositions: [number, number, number][] = [
+      [wx, wz + 2.8, 0],
+      [wx - 2.9, wz, Math.PI / 2],
+      [wx + 2.9, wz + 0.1, -Math.PI / 2],
+    ];
+    for (const [bx, bz, rot] of benchPositions) {
+      const by = groundHeightAt(bx, bz);
+      const bench = new THREE.Group();
+      bench.position.set(bx, by, bz);
+      bench.rotation.y = rot;
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.14, 0.48), this.mats.timber);
+      seat.position.y = 0.52;
+      seat.castShadow = true;
+      const l1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 0.44), this.mats.darkTimber);
+      l1.position.set(-0.72, 0.26, 0);
+      const l2 = l1.clone();
+      l2.position.x = 0.72;
+      bench.add(seat, l1, l2);
+      this.scene.add(bench);
+    }
+
+    // 6. Fluttering Town Square Banner Poles & stacked supply crates
+    const flagCoords: [number, number, THREE.Material][] = [
+      [5.5, 4.8, this.mats.bannerRed],
+      [12.2, 4.6, this.mats.clothSage],
+      [-5.6, 2.2, this.mats.bannerRed],
+      [18.8, -5.2, this.mats.bannerRed],
+    ];
+    for (const [fx, fz, fMat] of flagCoords) {
+      const fy = groundHeightAt(fx, fz);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 4.3, 6), this.mats.darkTimber);
+      pole.position.set(fx, fy + 2.15, fz);
+      pole.castShadow = true;
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.52, 0.04), fMat);
+      flag.position.set(fx + 0.5, fy + 3.85, fz);
+      flag.castShadow = true;
+      this.townFlags.push(flag);
+      this.scene.add(pole, flag);
+    }
+
+    const crateSpots: [number, number][] = [
+      [10.2, 4.2], [10.9, 4.35], [4.6, -2.5], [14.1, 2.6],
+    ];
+    for (const [kx, kz] of crateSpots) {
+      const ky = groundHeightAt(kx, kz);
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.68, 0.75), this.mats.timber);
+      crate.position.set(kx, ky + 0.34, kz);
+      crate.rotation.y = (kx + kz) * 0.4;
+      crate.castShadow = true;
+      crate.receiveShadow = true;
+      this.scene.add(crate);
+    }
+  }
+
+  private buildBirds() {
+    const wingGeo = new THREE.BoxGeometry(0.82, 0.06, 0.28);
+    const bodyGeo = new THREE.ConeGeometry(0.11, 0.52, 5);
+    bodyGeo.rotateX(Math.PI / 2);
+    const birdMat = new THREE.MeshStandardMaterial({ color: 0x3a322d, roughness: 0.85 });
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      const body = new THREE.Mesh(bodyGeo, birdMat);
+      const wingL = new THREE.Mesh(wingGeo, birdMat);
+      wingL.position.x = -0.36;
+      const wingR = new THREE.Mesh(wingGeo, birdMat);
+      wingR.position.x = 0.36;
+      group.add(body, wingL, wingR);
+      this.scene.add(group);
+      this.birds.push({
+        group,
+        wingL,
+        wingR,
+        radius: 14 + (i % 3) * 11,
+        height: 15 + (i % 4) * 3.5,
+        speed: 0.26 + (i % 3) * 0.08,
+        angle: (i / 6) * Math.PI * 2,
+        centerX: i % 2 === 0 ? 6 : -8,
+        centerZ: i % 2 === 0 ? -4 : 5,
+      });
+    }
   }
 
   private buildForests() {
@@ -528,6 +645,48 @@ export class VillageEngine3D {
     if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
     this.oakCanopy.computeBoundingSphere();
     this.scene.add(this.oakCanopy);
+
+    // Instanced valley boulders & meadow shrubs for richer terrain detail
+    const rockGeo = new THREE.DodecahedronGeometry(0.85, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x827e75, roughness: 0.94 });
+    const rockMatrices: THREE.Matrix4[] = [];
+    const shrubGeo = new THREE.DodecahedronGeometry(0.62, 1);
+    shrubGeo.scale(1.2, 0.72, 1.15);
+    const shrubMat = new THREE.MeshStandardMaterial({ color: 0x4f7836, roughness: 0.92 });
+    const shrubMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 65; i++) {
+      const ang = rand(i * 9.3 + 4) * Math.PI * 2;
+      const rad = 16 + rand(i * 13.7 + 2) * 74;
+      const wx = Math.cos(ang) * rad * 1.12;
+      const wz = Math.sin(ang) * rad * 0.85;
+      if (!isClearOfVillage(wx, wz)) continue;
+      const wy = groundHeightAt(wx, wz);
+      const sc = 0.5 + rand(i * 4.9) * 1.1;
+      _euler.set(rand(i) * 0.4, rand(i * 2.1) * Math.PI * 2, rand(i * 3.3) * 0.4);
+      _quat.setFromEuler(_euler);
+      _v3.set(wx, wy + sc * 0.25, wz);
+      _v3B.set(sc * 1.25, sc * 0.72, sc);
+      _mat4.compose(_v3, _quat, _v3B);
+      if (i % 2 === 0) rockMatrices.push(_mat4.clone());
+      else shrubMatrices.push(_mat4.clone());
+    }
+    if (rockMatrices.length > 0) {
+      const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockMatrices.length);
+      rocks.receiveShadow = true;
+      rocks.castShadow = !this.isSoftwareGl;
+      rockMatrices.forEach((m, idx) => rocks.setMatrixAt(idx, m));
+      rocks.instanceMatrix.needsUpdate = true;
+      rocks.computeBoundingSphere();
+      this.scene.add(rocks);
+    }
+    if (shrubMatrices.length > 0) {
+      const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
+      shrubs.receiveShadow = true;
+      shrubMatrices.forEach((m, idx) => shrubs.setMatrixAt(idx, m));
+      shrubs.instanceMatrix.needsUpdate = true;
+      shrubs.computeBoundingSphere();
+      this.scene.add(shrubs);
+    }
   }
 
   private updateForestSeasonColors(season: Season) {
@@ -596,8 +755,8 @@ export class VillageEngine3D {
   }
 
   private syncWorldEntities(st: WorldState, dt: number) {
-    // 1. Season & Day-Night Sky / Lighting
-    const isNight = st.hour >= 19.3 || st.hour < 5.6;
+    // 1. Season & Day-Night Sky / Lighting (Day: 06:00–18:00 = 15m, Night: 18:00–06:00 = 15m)
+    const isNight = st.hour >= 18.0 || st.hour < 6.0;
     if (this.lastSeasonApplied !== st.season) {
       this.lastSeasonApplied = st.season;
       this.paintTerrainForSeason(st.season);
@@ -606,23 +765,33 @@ export class VillageEngine3D {
     this.mats.updateSeasonAndTime(st.season, isNight);
 
     // Sun angle & color temperature across 24-hour cycle
-    const dayPhase = Math.max(0, Math.sin(((st.hour - 5) / 15) * Math.PI));
-    const sunsetFactor = Math.max(0, 1 - Math.abs(st.hour - 18.2) / 2.2) + Math.max(0, 1 - Math.abs(st.hour - 6.6) / 1.8);
+    const dayArc = Math.max(0, Math.sin(((st.hour - 6) / 12) * Math.PI));
+    const twilight = isNight
+      ? Math.max(0, 1 - Math.min(Math.abs(st.hour - 18.0), Math.abs(st.hour - 6.0), Math.abs(st.hour + 24 - 18.0)) / 1.2)
+      : Math.max(0, 1 - Math.min(st.hour - 6.0, 18.0 - st.hour) / 1.4);
+
+    if (!isNight) {
+      const sunAngle = ((st.hour - 6) / 12) * Math.PI;
+      this.sunLight.position.set(Math.cos(sunAngle) * 58, 16 + Math.sin(sunAngle) * 52, 34);
+    } else {
+      this.sunLight.position.set(-28, 42, -24);
+    }
+
     if (isNight) {
-      _color.setHex(0x1f2a42);
-      this.sunLight.intensity = 0.45;
-      this.sunLight.color.setHex(0x9fb8e8);
-      this.hemiLight.intensity = 0.38;
+      _color.setHex(0x1f2a42).lerp(new THREE.Color(0x523e46), twilight * 0.65);
+      this.sunLight.intensity = 0.48 + twilight * 0.35;
+      this.sunLight.color.setHex(0x9fb8e8).lerp(new THREE.Color(0xff9b6a), twilight * 0.5);
+      this.hemiLight.intensity = 0.38 + twilight * 0.14;
       this.lampLights.forEach((l) => (l.intensity = 6.5));
-    } else if (sunsetFactor > 0.35) {
-      _color.setHex(0xc99c72);
-      this.sunLight.intensity = 1.65;
-      this.sunLight.color.setHex(0xffb878);
-      this.hemiLight.intensity = 0.68;
-      this.lampLights.forEach((l) => (l.intensity = sunsetFactor * 4));
+    } else if (twilight > 0.25) {
+      _color.setHex(0xc5d8e2).lerp(new THREE.Color(0xc99668), twilight);
+      this.sunLight.intensity = 1.45 + (1 - twilight) * 0.85;
+      this.sunLight.color.setHex(0xfff0cc).lerp(new THREE.Color(0xffae6b), twilight * 0.85);
+      this.hemiLight.intensity = 0.62 + (1 - twilight) * 0.24;
+      this.lampLights.forEach((l) => (l.intensity = twilight * 4.5));
     } else {
       _color.setHex(st.season === 'Winter' ? 0xcad6df : st.weather === 'Overcast' || st.weather === 'Rain' ? 0x9faeb5 : 0xc5d8e2);
-      this.sunLight.intensity = 1.8 + dayPhase * 0.7;
+      this.sunLight.intensity = 1.8 + dayArc * 0.7;
       this.sunLight.color.setHex(st.weather === 'Storm' ? 0xcfd6de : 0xfff0cc);
       this.hemiLight.intensity = 0.85;
       this.lampLights.forEach((l) => (l.intensity = 0));
@@ -646,9 +815,46 @@ export class VillageEngine3D {
       const isSnow = st.season === 'Winter';
       for (const sm of rig.roofSnowMeshes) sm.visible = isSnow;
 
-      // Dynamic manor banner flutter
+      // Dynamic manor/guildhall/barracks banner flutter
       if (rig.banner) {
-        rig.banner.rotation.y = Math.sin(this.elapsed * 3.1) * 0.22;
+        rig.banner.rotation.y = Math.sin(this.elapsed * 3.1 + b.x) * 0.22;
+      }
+
+      // Windmill sail rotor spin matched to weather wind
+      if (rig.rotor && b.built) {
+        const windSpeed = st.weather === 'Storm' ? 2.4 : st.weather === 'Clear' ? 1.05 : st.weather === 'Rain' ? 1.55 : 0.72;
+        rig.rotor.rotation.z -= windSpeed * dt;
+      }
+
+      // Construction site scaffolding + smooth vertical building growth + physics sawdust chips
+      if (rig.scaffolding && rig.buildTarget) {
+        if (!b.built) {
+          rig.scaffolding.visible = true;
+          const pct = Math.max(0.08, Math.min(1, b.buildProgress / 100));
+          rig.buildTarget.scale.y = 0.16 + pct * 0.84;
+          if (Math.random() < dt * 2.2 && this.debrisChips.length < 32) {
+            const chip = new THREE.Mesh(this.chipGeo, this.chipMat);
+            chip.position.set(
+              rig.group.position.x + (Math.random() - 0.5) * 4.5,
+              rig.group.position.y + 1.4 + pct * 2.2,
+              rig.group.position.z + (Math.random() - 0.5) * 3.5
+            );
+            this.debrisGroup.add(chip);
+            this.debrisChips.push({
+              mesh: chip,
+              vx: (Math.random() - 0.5) * 3.4,
+              vy: 2.2 + Math.random() * 2.2,
+              vz: (Math.random() - 0.5) * 3.4,
+              rx: (Math.random() - 0.5) * 8,
+              rz: (Math.random() - 0.5) * 8,
+              age: 0,
+              maxAge: 1.5 + Math.random() * 0.6,
+            });
+          }
+        } else {
+          rig.scaffolding.visible = false;
+          rig.buildTarget.scale.y = 1;
+        }
       }
 
       // Brazier flame flicker
@@ -669,7 +875,8 @@ export class VillageEngine3D {
 
       // Chimney smoke puffs
       if (
-        (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor') &&
+        b.built &&
+        (b.type === 'cottage' || b.type === 'bakery' || b.type === 'tavern' || b.type === 'smithy' || b.type === 'manor' || b.type === 'guildhall') &&
         Math.random() < dt * 1.4 &&
         this.smokePuffs.length < 38
       ) {
@@ -745,7 +952,12 @@ export class VillageEngine3D {
         rig.leftLeg.rotation.x *= 0.85;
         rig.rightLeg.rotation.x *= 0.85;
         rig.leftArm.rotation.x *= 0.85;
-        rig.rightArm.rotation.x *= 0.85;
+        const isWorking = /Building|Forging|Chopping|Working/.test(v.activity);
+        if (isWorking && st.screen === 'PLAYING' && v.job === 'Builder') {
+          rig.rightArm.rotation.x = -0.85 + Math.sin(this.elapsed * 9 + v.x) * 0.75;
+        } else {
+          rig.rightArm.rotation.x *= 0.85;
+        }
         rig.body.position.y = Math.sin(this.elapsed * 2 + v.x) * 0.02;
       }
 
@@ -812,6 +1024,46 @@ export class VillageEngine3D {
         this.smokeGroup.remove(sp.mesh);
         this.smokePuffs.splice(i, 1);
       }
+    }
+
+    // 7b. Update gravity-bouncing construction woodchip physics
+    for (let i = this.debrisChips.length - 1; i >= 0; i--) {
+      const c = this.debrisChips[i];
+      c.age += dt;
+      c.vy -= 14.5 * dt;
+      c.mesh.position.x += c.vx * dt;
+      c.mesh.position.y += c.vy * dt;
+      c.mesh.position.z += c.vz * dt;
+      c.mesh.rotation.x += c.rx * dt;
+      c.mesh.rotation.z += c.rz * dt;
+      const gy = groundHeightAt(c.mesh.position.x, c.mesh.position.z) + 0.06;
+      if (c.mesh.position.y < gy) {
+        c.mesh.position.y = gy;
+        c.vy = -c.vy * 0.38;
+        c.vx *= 0.65;
+        c.vz *= 0.65;
+      }
+      if (c.age >= c.maxAge) {
+        this.debrisGroup.remove(c.mesh);
+        this.debrisChips.splice(i, 1);
+      }
+    }
+
+    // 7c. Flutter town square flags & circle valley birds overhead
+    const flagSpeed = st.weather === 'Storm' ? 6.5 : 3.2;
+    for (let i = 0; i < this.townFlags.length; i++) {
+      this.townFlags[i].rotation.y = Math.sin(this.elapsed * flagSpeed + i * 1.4) * 0.28;
+    }
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
+      b.angle += b.speed * dt;
+      const bx = b.centerX + Math.cos(b.angle) * b.radius;
+      const bz = b.centerZ + Math.sin(b.angle) * (b.radius * 0.72);
+      b.group.position.set(bx, b.height + Math.sin(this.elapsed * 0.9 + i) * 1.1, bz);
+      b.group.rotation.y = -b.angle;
+      const flap = Math.sin(this.elapsed * 7.5 + i * 1.3) * 0.52;
+      b.wingL.rotation.z = flap;
+      b.wingR.rotation.z = -flap;
     }
 
     // 8. Water shimmer

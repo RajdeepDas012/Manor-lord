@@ -1,11 +1,25 @@
 import { useState } from 'react';
-import { Hammer, ScrollText, Shield, Users, X, Landmark, Coins, Sparkles } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  Coins,
+  Hammer,
+  Landmark,
+  RefreshCw,
+  ScrollText,
+  Sparkles,
+  UserPlus,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
 import {
   ART_ASSETS,
   ASSIGNABLE_JOBS,
   BUILDING_BLUEPRINTS,
   CHARTER_RANKS,
+  CRAFTING_RECIPES,
   JOB_DEFS,
+  TALENT_DEFS,
 } from '../game/data';
 import {
   getDepositYieldRate,
@@ -16,7 +30,7 @@ import {
 } from '../game/simulation';
 import { BuildingType, CommodityId, JobId, StoryEvent, TaxPolicy, WorldState } from '../game/types';
 
-export type LedgerTab = 'people' | 'economy' | 'dynasty' | 'defense';
+export type LedgerTab = 'people' | 'recruit' | 'town' | 'economy' | 'dynasty';
 
 interface LedgerDrawerProps {
   tab: LedgerTab;
@@ -32,6 +46,11 @@ interface LedgerDrawerProps {
   onBankReserve: (mode: 'deposit' | 'withdraw', amount: number) => void;
   onHostFestival: () => void;
   onHireGuard: (isMerc: boolean) => void;
+  onRecruit: (recruitId: string) => void;
+  onRefreshRecruits: () => void;
+  onCraft: (recipeId: string) => void;
+  onRushBuild: (buildingId: string) => void;
+  onUpgradeBuild: (buildingId: string) => void;
   onStartBuild: (type: BuildingType | null) => void;
   onPetitionGenerated: (event: StoryEvent) => void;
 }
@@ -50,6 +69,11 @@ export function LedgerDrawer({
   onBankReserve,
   onHostFestival,
   onHireGuard,
+  onRecruit,
+  onRefreshRecruits,
+  onCraft,
+  onRushBuild,
+  onUpgradeBuild,
   onStartBuild,
   onPetitionGenerated,
 }: LedgerDrawerProps) {
@@ -113,9 +137,10 @@ export function LedgerDrawer({
 
   const tabs: { id: LedgerTab; label: string; icon: typeof Users }[] = [
     { id: 'people', label: 'People', icon: Users },
+    { id: 'recruit', label: 'Recruit', icon: UserPlus },
+    { id: 'town', label: 'Town & Craft', icon: Hammer },
     { id: 'economy', label: 'Economy', icon: Landmark },
     { id: 'dynasty', label: 'Dynasty', icon: ScrollText },
-    { id: 'defense', label: 'Guard & Build', icon: Shield },
   ];
 
   return (
@@ -201,6 +226,11 @@ export function LedgerDrawer({
                           getMentalState(v.mentalHealth)
                         )} · H:{Math.round(v.hunger)} S:{Math.round(v.stress)}
                       </div>
+                      {v.talents && v.talents.length > 0 && (
+                        <div className="text-[10.5px] text-[#d6b877] truncate">
+                          {v.talents.map((t) => `${t.tier} ${TALENT_DEFS[t.id].label}`).join(' · ')}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -537,21 +567,85 @@ export function LedgerDrawer({
           </>
         )}
 
-        {/* ================= GUARD, MERCENARY & BUILD ================= */}
-        {tab === 'defense' && (
+        {/* ================= RECRUITMENT BOARD & WATCH ================= */}
+        {tab === 'recruit' && (
           <>
             <section className="space-y-3 pb-4 border-b border-[#3a2f23]">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
+                    Town Recruitment Board
+                  </h3>
+                  <p className="text-[11px] text-[#a9987d]">
+                    Hire skilled builders, artisans, scholars, and sellswords with unique talents.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onRefreshRecruits}
+                  className="px-2.5 py-1.5 text-[11px] bg-[#2a221a] hover:bg-[#382e24] border border-[#544432] text-[#ebd9b8] rounded-sm cursor-pointer flex items-center gap-1 shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Seek ({state.recruitRefreshCost ?? 12}c)</span>
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {(state.recruits ?? []).length === 0 ? (
+                  <p className="text-[11px] text-[#9e8e75] py-4 text-center">
+                    No travelers waiting at the square. Send riders for new applicants or wait for next season.
+                  </p>
+                ) : (
+                  (state.recruits ?? []).map((cand) => {
+                    const tDef = TALENT_DEFS[cand.talent.id];
+                    const canAfford = state.treasury >= cand.signOnFee;
+                    return (
+                      <div key={cand.id} className="p-3 bg-[#262019] border border-[#473a2c] rounded-sm space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-[#f5e7cb]">
+                              {cand.name} {cand.surname}{' '}
+                              <span className="font-normal text-[#b7a485] text-[11px]">
+                                · Age {cand.age} · {JOB_DEFS[cand.job].label}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#d6b877] flex items-center gap-1 mt-0.5">
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span>{cand.talent.tier} {tDef.label}</span>
+                              <span className="text-[#9e8e75]">· {tDef.summary}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!canAfford}
+                            onClick={() => onRecruit(cand.id)}
+                            className="px-2.5 py-1.5 text-[11px] bg-[#d4a24c] hover:bg-[#e3b562] disabled:opacity-40 text-[#1a140f] font-semibold rounded-sm cursor-pointer shrink-0"
+                          >
+                            Hire {cand.signOnFee}c
+                          </button>
+                        </div>
+                        <p className="text-[11px] italic text-[#cbb99b]">“{cand.quote}”</p>
+                        <div className="text-[10.5px] text-[#a6957b] tabular-nums flex items-center justify-between">
+                          <span>Trait: {cand.trait} · Skill {cand.skill} · Combat {cand.combatSkill}</span>
+                          <span>Wage: {cand.expectedWage}c/seas</span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
-                  Watch &amp; Mercenaries
+                  Quick Garrison Enlistment
                 </h3>
                 <span className="text-[11px] text-[#d9bd83] tabular-nums">Combat Power: {totalPower}</span>
               </div>
-
               <div className="text-[11px] text-[#b8a589] tabular-nums">
                 Militia Guards: {guards} (7c/seas) · Mercenaries: {mercenaries} (14c/seas) · Raids Repelled: {state.raidsRepelled}
               </div>
-
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -569,8 +663,107 @@ export function LedgerDrawer({
                 </button>
               </div>
             </section>
+          </>
+        )}
 
-            <section className="space-y-2.5">
+        {/* ================= TOWN CONSTRUCTION, CRAFTING & UPGRADES ================= */}
+        {tab === 'town' && (
+          <>
+            {/* Active Construction Sites */}
+            {state.buildings.some((b) => !b.built) && (
+              <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+                <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
+                  Active Construction Sites
+                </h3>
+                <div className="space-y-2">
+                  {state.buildings
+                    .filter((b) => !b.built)
+                    .map((b) => {
+                      const pct = Math.min(100, Math.round(b.buildProgress));
+                      return (
+                        <div key={b.id} className="p-2.5 bg-[#262019] border border-[#6e5838] rounded-sm space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-[#f4e6ca]">{b.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => onRushBuild(b.id)}
+                              disabled={state.treasury < 25}
+                              className="px-2 py-0.5 text-[10.5px] bg-[#362b1c] hover:bg-[#463825] disabled:opacity-40 border border-[#81653b] text-[#f6e2b3] rounded-sm cursor-pointer"
+                            >
+                              Rush (25c)
+                            </button>
+                          </div>
+                          <div className="h-1.5 w-full bg-[#332a21] rounded-xs overflow-hidden">
+                            <div className="h-full bg-[#d4a24c] transition-all duration-300" style={{ width: `${pct}%` }} />
+                          </div>
+                          <div className="text-[10.5px] text-[#b4a183] tabular-nums">
+                            {pct}% built · Builders &amp; Laborers automatically walk here to hammer beams.
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </section>
+            )}
+
+            {/* Town Crafting Workshop */}
+            <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                  <Wrench className="w-3.5 h-3.5 text-[#d4a24c]" />
+                  <span>Town Workshop Crafting</span>
+                </h3>
+                <span className="text-[11px] text-[#d6b877] tabular-nums">
+                  Iron Tools: {state.craftedTools ?? 0}
+                </span>
+              </div>
+              <div className="divide-y divide-[#332a20]">
+                {CRAFTING_RECIPES.map((r) => {
+                  const missingBld =
+                    r.requiresBuilding &&
+                    !state.buildings.some((b) => b.built && b.type === r.requiresBuilding);
+                  const canAfford =
+                    !missingBld &&
+                    state.treasury >= r.goldCost &&
+                    (Object.entries(r.inputs) as [CommodityId, number][]).every(
+                      ([k, qty]) => state.commodities[k].stock >= qty
+                    );
+                  const costStr = [
+                    r.goldCost > 0 ? `${r.goldCost}c` : '',
+                    ...(Object.entries(r.inputs) as [CommodityId, number][]).map(
+                      ([k, qty]) => `${qty} ${state.commodities[k].label}`
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div key={r.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#f2e5cb]">{r.label}</div>
+                        <div className="text-[10.5px] text-[#a9987d]">{r.summary}</div>
+                        <div className="text-[10.5px] text-[#d3b679] tabular-nums mt-0.5">
+                          {costStr}
+                          {missingBld && r.requiresBuilding && (
+                            <span className="text-[#f08b82]"> · Needs {BUILDING_BLUEPRINTS[r.requiresBuilding].label}</span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => onCraft(r.id)}
+                        className="px-2.5 py-1 text-[11px] bg-[#2a3328] hover:bg-[#344032] disabled:opacity-40 border border-[#54684f] text-[#d5ead0] rounded-sm cursor-pointer shrink-0"
+                      >
+                        Craft
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Construct New Town Buildings */}
+            <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
                   Construct Buildings
@@ -587,7 +780,7 @@ export function LedgerDrawer({
               </div>
 
               <div className="text-[11px] text-[#b8a589] tabular-nums">
-                Materials: {Math.round(state.commodities.timber.stock)} Timber · {Math.round(state.commodities.stone.stock)} Stone · {Math.round(state.treasury)}c Gold
+                {Math.round(state.commodities.timber.stock)} Timber · {Math.round(state.commodities.stone.stock)} Stone · {Math.round(state.treasury)}c Gold
               </div>
 
               <div className="divide-y divide-[#332a20]">
@@ -620,6 +813,52 @@ export function LedgerDrawer({
                         >
                           <Hammer className="w-3 h-3" />
                           <span>{active ? 'Click Plot' : 'Place'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+
+            {/* Upgrade Built Town Buildings */}
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
+                Upgrade Existing Structures
+              </h3>
+              <div className="divide-y divide-[#332a20]">
+                {state.buildings
+                  .filter((b) => b.built && b.type !== 'manor')
+                  .map((b) => {
+                    const bp = BUILDING_BLUEPRINTS[b.type];
+                    const goldCost = Math.round((bp.costGold || 60) * 0.75 * b.level);
+                    const timberCost = Math.round((bp.costTimber || 14) * 0.65 * b.level);
+                    const stoneCost = Math.round((bp.costStone || 12) * 0.65 * b.level);
+                    const max = b.level >= 3;
+                    const canUp =
+                      !max &&
+                      state.treasury >= goldCost &&
+                      state.commodities.timber.stock >= timberCost &&
+                      state.commodities.stone.stock >= stoneCost;
+                    return (
+                      <div key={b.id} className="py-2 flex items-center justify-between gap-2 tabular-nums">
+                        <div className="min-w-0">
+                          <div className="text-[#f1e4c9] font-medium">
+                            {b.name} <span className="text-[11px] text-[#d6b877]">Lv.{b.level}</span>
+                          </div>
+                          {!max && (
+                            <div className="text-[10.5px] text-[#aa9a80]">
+                              {goldCost}c · {timberCost} Timber · {stoneCost} Stone (+output &amp; slots)
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canUp}
+                          onClick={() => onUpgradeBuild(b.id)}
+                          className="px-2.5 py-1 text-[11px] bg-[#2c241c] hover:bg-[#3a3026] disabled:opacity-40 border border-[#564533] text-[#f0dfb8] rounded-sm cursor-pointer flex items-center gap-1 shrink-0"
+                        >
+                          <ArrowUpCircle className="w-3 h-3" />
+                          <span>{max ? 'Max' : 'Upgrade'}</span>
                         </button>
                       </div>
                     );

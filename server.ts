@@ -60,30 +60,49 @@ app.post('/api/npc/converse', async (req, res) => {
       })
       .join('\n');
 
-    const systemInstruction = `You are roleplaying a realistic medieval villager speaking directly to their feudal Lord inside the village simulation "Aldervale Manor".
-Stay completely in character. Never mention being an AI, software, or game mechanics numbers directly—express hunger, fatigue, stress, sickness, taxes, debt, weather, grief, and loyalty naturally in grounded human speech (1-3 crisp sentences, warm literary tone, authentic medieval-rural voice without unreadable archaic gibberish).
-React truthfully to how you actually feel right now: if you are starving, exhausted, stressed, sick, bereaved, heavily taxed, or unpaid as a mercenary, let it color your reply honestly! If the Lord speaks kindly, offers relief, or gives a fair promise, respond accordingly. If the Lord is harsh or dismissive, respond with fear, resentment, or stoic dignity depending on your trait.
+    const brain = villager.brain ?? {};
+    const talents = Array.isArray(villager.talents)
+      ? villager.talents
+          .map((t: { label?: string; tier?: string; summary?: string }) =>
+            `${cleanText(t?.tier, 16)} ${cleanText(t?.label, 40)} (${cleanText(t?.summary, 80)})`
+          )
+          .join('; ')
+      : 'None yet';
+    const memories = Array.isArray(brain.memories)
+      ? brain.memories.slice(0, 6).map((m: string) => cleanText(m, 120)).filter(Boolean).join(' | ')
+      : cleanText(villager.lastMemory, 140) || 'Going about daily village duties.';
+    const activeBuilds = Array.isArray(village.activeBuilds)
+      ? village.activeBuilds.slice(0, 4).map((b: string) => cleanText(b, 60)).join(', ')
+      : 'None';
+
+    const systemInstruction = `You are roleplaying a realistic medieval townsfolk speaking directly to their feudal Lord inside the living town simulation "Aldervale Manor".
+Stay completely in character. Never mention being an AI, software, or raw numeric game stats—express hunger, fatigue, stress, sickness, taxes, debt, weather, grief, construction progress, town gossip, talents, personal goals, and loyalty naturally in grounded human speech (1-3 crisp sentences, warm literary tone, authentic medieval-rural voice without unreadable archaic gibberish).
+Remember your past exchanges and rolling memories. React truthfully to how you actually feel right now: if you are starving, exhausted, stressed, sick, bereaved, heavily taxed, or unpaid as a mercenary, let it color your reply honestly! If the Lord speaks kindly, praises your craft/talent, or pledges help with town building, respond accordingly. If the Lord is harsh or dismissive, respond with fear, resentment, or stoic dignity depending on your trait and opinion.
 Return valid JSON matching the schema.`;
 
     const prompt = `VILLAGER DOSSIER:
 - Name: ${cleanText(villager.name, 60)} (House ${cleanText(villager.surname, 40)})
 - Age: ${Number(villager.age || 25)} (${cleanText(villager.lifeStage, 20)}), Sex: ${cleanText(villager.sex, 12)}
 - Job: ${cleanText(villager.job, 30)} (Skill ${Number(villager.skill || 1)}/10, Wage ${Number(villager.wage || 0)} crowns/season)
+- Natural Talents: ${talents || 'None yet'}
 - Personality Trait: ${cleanText(villager.trait, 30)}
-- Current Activity: ${cleanText(villager.activity, 40)}
+- Current Activity: ${cleanText(villager.activity, 60)}
 - Personal Savings: ${Number(villager.wealth || 0)} crowns
 - Needs (0=critical, 100=full): Hunger ${Math.round(Number(villager.hunger ?? 70))}, Sleep/Energy ${Math.round(Number(villager.sleep ?? 70))}, Stress Load ${Math.round(Number(villager.stress ?? 20))} (0=calm, 100=overwhelmed)
 - Physical Health: ${cleanText(villager.disease, 30)} (HP ${Math.round(Number(villager.health ?? 95))}/100)
 - Mental Health: ${cleanText(villager.mentalState, 30)} (${Math.round(Number(villager.mentalHealth ?? 75))}/100)
-- Loyalty/Opinion of Lord: ${Math.round(Number(villager.loyalty ?? 60))}/100
+- Loyalty/Opinion of Lord: ${Math.round(Number(villager.loyalty ?? 60))}/100 (${cleanText(brain.opinion, 20) || 'Neutral'})
+- Inner Mind & Brain: Mood=${cleanText(brain.mood, 20) || 'Content'} | Personal Goal="${cleanText(brain.personalGoal, 120)}" | Gossip on Mind="${cleanText(brain.gossipTopic, 140)}"${brain.recentSocialPartner ? ` | Recently spoke with ${cleanText(brain.recentSocialPartner, 50)}` : ''}
 - Family: Spouse=${cleanText(villager.spouseName, 40) || 'None'}, Children=${Number(villager.childrenCount || 0)}
-- Recent Memory: ${cleanText(villager.lastMemory, 140) || 'Going about daily village duties.'}
+- Rolling Memories: ${memories}
 
-VILLAGE STATE:
+TOWN STATE:
 - Date: Year ${Number(village.year || 1)}, ${cleanText(village.season, 15)}, Day ${Number(village.day || 1)}
 - Weather: ${cleanText(village.weather, 20)}, Temperature: ${cleanText(village.temperature, 16)}
 - Village Treasury: ${Math.round(Number(village.treasury || 0))} crowns (Bank Debt: ${Math.round(Number(village.debt || 0))} crowns)
 - Food Stock: ${Math.round(Number(village.food || 0))} units, Land Tax: ${Number(village.landTax || 10)}%, Market Tariff: ${Number(village.marketTariff || 8)}%
+- Crafted Iron Tools Stock: ${Number(village.craftedTools ?? 0)}
+- Active Construction Sites: ${activeBuilds}
 - Unrest: ${Math.round(Number(village.unrest || 10))}%, Active Raid Threat: ${village.raidActive ? 'YES - BANDITS ATTACKING!' : 'No'}
 - Recent Decree: ${cleanText(village.recentDecree, 120) || 'None recently'}
 

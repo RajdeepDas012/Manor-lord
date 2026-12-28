@@ -35,6 +35,9 @@ export interface BuildingRig {
   brazierFlame?: THREE.Mesh;
   forgeGlow?: THREE.PointLight;
   roofSnowMeshes: THREE.Mesh[];
+  rotor?: THREE.Group;
+  scaffolding?: THREE.Group;
+  buildTarget?: THREE.Group;
 }
 
 function shadowOn(mesh: THREE.Mesh, cast = true, receive = true) {
@@ -303,6 +306,21 @@ export function buildVillagerRig(v: Villager, mats: MaterialLibrary): VillagerRi
     const book = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.07), mats.bannerRed);
     book.position.set(0.08, -0.52, 0.14);
     leftArm.add(book);
+  } else if (v.job === 'Builder') {
+    // Carpenter leather tool pouch & oak mallet
+    const apron = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.34), new THREE.MeshStandardMaterial({ color: '#6c492b', roughness: 0.85 })));
+    apron.position.set(0, 1.0, 0.04);
+    body.add(apron);
+    const cap = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.24, 0.14, 10), new THREE.MeshStandardMaterial({ color: '#9c6e3b', roughness: 0.88 })));
+    cap.position.y = 0.31;
+    head.add(cap);
+    const mHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 6), mats.timber);
+    mHandle.rotation.x = Math.PI / 2;
+    mHandle.position.set(0, -0.56, 0.2);
+    const mHead = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.26, 8), mats.darkTimber);
+    mHead.rotation.z = Math.PI / 2;
+    mHead.position.set(0, -0.56, 0.46);
+    rightArm.add(mHandle, mHead);
   }
 
   // Elder walking cane
@@ -518,6 +536,62 @@ function addBarrel(parent: THREE.Group, x: number, y: number, z: number, mats: M
   parent.add(body, hoop1, hoop2);
 }
 
+function buildScaffoldingGroup(w: number, d: number, h: number, mats: MaterialLibrary): THREE.Group {
+  const sc = new THREE.Group();
+  const hw = w * 0.56;
+  const hd = d * 0.56;
+  const postPositions: [number, number][] = [
+    [-hw, -hd],
+    [hw, -hd],
+    [-hw, hd],
+    [hw, hd],
+    [0, -hd],
+    [0, hd],
+  ];
+  for (const [px, pz] of postPositions) {
+    const post = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, h + 1.1, 6), mats.darkTimber));
+    post.position.set(px, (h + 1.1) / 2, pz);
+    sc.add(post);
+  }
+  const plankGeoX = new THREE.BoxGeometry(w * 1.18, 0.12, 0.52);
+  const plankGeoZ = new THREE.BoxGeometry(0.52, 0.12, d * 1.18);
+  for (const ly of [h * 0.42, h * 0.8]) {
+    const px1 = shadowOn(new THREE.Mesh(plankGeoX, mats.timber));
+    px1.position.set(0, ly, hd);
+    const px2 = px1.clone();
+    px2.position.z = -hd;
+    const pz1 = shadowOn(new THREE.Mesh(plankGeoZ, mats.timber));
+    pz1.position.set(hw, ly, 0);
+    const pz2 = pz1.clone();
+    pz2.position.x = -hw;
+    sc.add(px1, px2, pz1, pz2);
+  }
+  // Stacked lumber beside the site
+  for (let i = 0; i < 4; i++) {
+    const plank = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.24), mats.timber));
+    plank.position.set(-hw - 0.85, 0.14 + (i % 2) * 0.16, -0.4 + Math.floor(i / 2) * 0.34);
+    plank.rotation.y = 0.25;
+    sc.add(plank);
+  }
+  sc.visible = false;
+  return sc;
+}
+
+function finalizeBuildableRig(rig: BuildingRig, w: number, d: number, h: number, mats: MaterialLibrary): BuildingRig {
+  const buildTarget = new THREE.Group();
+  const kids = [...rig.group.children];
+  for (const child of kids) {
+    rig.group.remove(child);
+    buildTarget.add(child);
+  }
+  rig.group.add(buildTarget);
+  const scaffolding = buildScaffoldingGroup(w, d, h, mats);
+  rig.group.add(scaffolding);
+  rig.buildTarget = buildTarget;
+  rig.scaffolding = scaffolding;
+  return rig;
+}
+
 export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingRig {
   const group = new THREE.Group();
   const roofSnowMeshes: THREE.Mesh[] = [];
@@ -527,6 +601,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
   let cropMat: THREE.MeshStandardMaterial | undefined;
   let brazierFlame: THREE.Mesh | undefined;
   let forgeGlow: THREE.PointLight | undefined;
+  let rotor: THREE.Group | undefined;
 
   if (b.type === 'manor') {
     // Deep foundation plinth so hilltop placement stays grounded
@@ -653,7 +728,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     sc.add(pole, cross, scHead, scHat);
     group.add(sc);
 
-    return { group, smokeOrigin, cropRows, cropMat, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, cropRows, cropMat, roofSnowMeshes }, 8.8, 6.4, 2.2, mats);
   }
 
   if (b.type === 'chapel') {
@@ -687,7 +762,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
       addWindow(group, -2.42, 2.2, wz, -Math.PI / 2, mats, 0.55, 1.45);
       addWindow(group, 2.42, 2.2, wz, Math.PI / 2, mats, 0.55, 1.45);
     }
-    return { group, smokeOrigin, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 5.6, 8.2, 5.6, mats);
   }
 
   if (b.type === 'watchtower') {
@@ -714,7 +789,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     );
     brazierFlame.position.set(0, 7.25, 2.1);
     group.add(bowl, brazierFlame);
-    return { group, smokeOrigin, brazierFlame, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, brazierFlame, roofSnowMeshes }, 4.2, 4.2, 6.2, mats);
   }
 
   if (b.type === 'market') {
@@ -742,7 +817,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     });
     addBarrel(group, -2.9, 0.4, 1.1, mats);
     addBarrel(group, 2.8, 0.4, 1.2, mats);
-    return { group, smokeOrigin, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 7.2, 4.8, 3.6, mats);
   }
 
   if (b.type === 'smithy') {
@@ -768,7 +843,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     anvil.position.set(1.6, 1.02, 1.0);
     group.add(stump, anvil);
     smokeOrigin = addChimney(group, 1.5, 3.6, -0.6, 2.2, mats);
-    return { group, smokeOrigin, forgeGlow, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, forgeGlow, roofSnowMeshes }, 6.2, 4.8, 3.8, mats);
   }
 
   if (b.type === 'timber_mill') {
@@ -789,7 +864,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
         group.add(log);
       }
     }
-    return { group, smokeOrigin, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 6.4, 4.4, 3.4, mats);
   }
 
   if (b.type === 'quarry') {
@@ -811,7 +886,164 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.0, 5), mats.rope);
     rope.position.set(2.8, 2.6, 0.8);
     group.add(post1, arm, rope);
-    return { group, smokeOrigin, roofSnowMeshes };
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 6.6, 5.2, 3.8, mats);
+  }
+
+  if (b.type === 'windmill') {
+    const base = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.55, 1.5, 10), mats.darkStone));
+    base.position.y = 0.25;
+    group.add(base);
+    const tower = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(1.42, 2.05, 6.2, 10), mats.plaster));
+    tower.position.y = 4.05;
+    group.add(tower);
+    const cap = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.15, 10), mats.thatch));
+    cap.position.y = 8.15;
+    group.add(cap);
+    // Rotating 4-blade timber & canvas sail rotor
+    rotor = new THREE.Group();
+    rotor.position.set(0, 6.3, 1.72);
+    const hub = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.72, 8), mats.darkTimber));
+    hub.rotation.x = Math.PI / 2;
+    rotor.add(hub);
+    for (let i = 0; i < 4; i++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = (i * Math.PI) / 2;
+      const spar = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.1, 0.12), mats.darkTimber));
+      spar.position.y = 2.05;
+      const sail = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.86, 3.15, 0.04), mats.clothCream));
+      sail.position.set(0.45, 2.2, 0.04);
+      arm.add(spar, sail);
+      rotor.add(arm);
+    }
+    group.add(rotor);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.2), mats.darkTimber);
+    door.position.set(0, 1.0, 2.2);
+    group.add(door);
+    addBarrel(group, -2.1, 0.15, 1.2, mats);
+    return finalizeBuildableRig({ group, smokeOrigin: new THREE.Vector3(0, 9.2, 0), roofSnowMeshes, rotor }, 5.0, 5.0, 6.8, mats);
+  }
+
+  if (b.type === 'builder_yard') {
+    const pad = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.45, 5.0), mats.cobble), false, true);
+    pad.position.y = 0.08;
+    group.add(pad);
+    const shed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.5, 3.6), mats.timber));
+    shed.position.set(-0.9, 1.5, -0.3);
+    group.add(shed);
+    addPitchedRoof(group, 4.9, 4.0, 1.55, 2.75, mats.thatch, mats, roofSnowMeshes);
+    // Sawhorse & timber beam stack
+    for (let i = 0; i < 4; i++) {
+      const beam = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.28), mats.timber));
+      beam.position.set(1.9, 0.4 + i * 0.24, 0.4 + (i % 2) * 0.35);
+      beam.rotation.y = 0.12;
+      group.add(beam);
+    }
+    // Crane jib pole for lifting framing timbers
+    const mast = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.4, 7), mats.darkTimber));
+    mast.position.set(2.3, 2.35, -1.2);
+    const jib = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 0.16), mats.darkTimber));
+    jib.position.set(1.4, 4.25, -1.2);
+    group.add(mast, jib);
+    addWindow(group, -0.9, 1.6, 1.54, 0, mats, 0.85, 0.72);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 6.8, 5.0, 3.8, mats);
+  }
+
+  if (b.type === 'granary') {
+    // Raised stone staddle pillars keeping wheat dry
+    for (const px of [-2.1, 0, 2.1]) {
+      for (const pz of [-1.4, 1.4]) {
+        const pillar = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.9, 8), mats.stone));
+        pillar.position.set(px, 0.4, pz);
+        group.add(pillar);
+      }
+    }
+    const floor = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.32, 4.0), mats.darkTimber));
+    floor.position.y = 0.92;
+    group.add(floor);
+    const body = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.1, 3.6), mats.timber));
+    body.position.y = 2.6;
+    group.add(body);
+    addPitchedRoof(group, 5.7, 4.1, 2.1, 4.15, mats.thatch, mats, roofSnowMeshes);
+    // Grain loading chute & flour sacks
+    const chute = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 1.3), mats.darkTimber));
+    chute.position.set(0, 1.4, 2.15);
+    chute.rotation.x = 0.32;
+    group.add(chute);
+    addBarrel(group, -1.8, 0.1, 2.2, mats);
+    addBarrel(group, 1.8, 0.1, 2.2, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, 5.8, 4.4, 4.6, mats);
+  }
+
+  if (b.type === 'guildhall') {
+    const plinth = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.3, 6.2), mats.darkStone));
+    plinth.position.y = -0.15;
+    group.add(plinth);
+    const lower = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.0, 2.8, 5.4), mats.stone));
+    lower.position.y = 1.85;
+    group.add(lower);
+    const upper = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.45, 5.9), mats.tudorWall));
+    upper.position.y = 4.35;
+    group.add(upper);
+    addPitchedRoof(group, 8.9, 6.2, 2.8, 5.55, mats.slate, mats, roofSnowMeshes);
+    // Central civic turret & brass emblem
+    const turret = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.4, 2.2), mats.stone));
+    turret.position.set(0, 7.6, 0);
+    const spire = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.65, 2.3, 4), mats.slate));
+    spire.rotation.y = Math.PI / 4;
+    spire.position.set(0, 9.95, 0);
+    const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.12, 16), mats.brass);
+    badge.rotation.x = Math.PI / 2;
+    badge.position.set(0, 4.4, 3.0);
+    group.add(turret, spire, badge);
+    // Fluttering civic banner
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 3.2, 6), mats.darkTimber);
+    pole.position.set(3.2, 5.9, 2.6);
+    banner = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.35, 0.06), mats.bannerRed);
+    banner.position.set(3.65, 6.65, 2.6);
+    group.add(pole, banner);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.15, 0.25), mats.darkTimber);
+    door.position.set(0, 1.5, 2.75);
+    group.add(door);
+    addWindow(group, -2.6, 4.3, 2.98, 0, mats, 0.85, 1.15);
+    addWindow(group, 2.6, 4.3, 2.98, 0, mats, 0.85, 1.15);
+    addWindow(group, -2.6, 2.0, 2.74, 0, mats, 0.72, 0.9);
+    addWindow(group, 2.6, 2.0, 2.74, 0, mats, 0.72, 0.9);
+    smokeOrigin = addChimney(group, -3.1, 5.4, -1.6, 2.5, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, banner, roofSnowMeshes }, 8.6, 6.2, 6.2, mats);
+  }
+
+  if (b.type === 'barracks') {
+    const plinth = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.1, 5.6), mats.darkStone));
+    plinth.position.y = -0.1;
+    group.add(plinth);
+    const hall = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.1, 4.8), mats.stone));
+    hall.position.y = 1.95;
+    group.add(hall);
+    addPitchedRoof(group, 7.2, 5.2, 2.15, 3.5, mats.terracotta, mats, roofSnowMeshes);
+    // Wall shields & watch pennant
+    for (const sx of [-2.0, 2.0]) {
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.1, 10), mats.bannerRed);
+      sh.rotation.x = Math.PI / 2;
+      sh.position.set(sx, 2.3, 2.46);
+      group.add(sh);
+    }
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.05, 0.22), mats.darkTimber);
+    door.position.set(0, 1.4, 2.44);
+    group.add(door);
+    // Training dummy out front
+    const dPost = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.65, 6), mats.darkTimber));
+    dPost.position.set(2.9, 0.95, 3.1);
+    const dCross = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 0.12), mats.timber));
+    dCross.position.set(2.9, 1.42, 3.1);
+    const dHead = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), mats.hay));
+    dHead.position.set(2.9, 1.85, 3.1);
+    group.add(dPost, dCross, dHead);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.8, 6), mats.darkTimber);
+    pole.position.set(-2.9, 4.9, 1.8);
+    banner = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.2, 0.06), mats.bannerRed);
+    banner.position.set(-2.5, 5.6, 1.8);
+    group.add(pole, banner);
+    return finalizeBuildableRig({ group, smokeOrigin, banner, roofSnowMeshes }, 7.6, 5.6, 4.4, mats);
   }
 
   // Standard Tudor half-timbered buildings: Cottage, Bakery, Tavern, Apothecary, Bank, Weaver
@@ -881,5 +1113,5 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
   // Chimney
   smokeOrigin = addChimney(group, w * 0.3, 0.4 + h, -d * 0.2, 2.4, mats);
 
-  return { group, smokeOrigin, roofSnowMeshes };
+  return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes }, w + 0.5, d + 0.5, h + 1.2, mats);
 }

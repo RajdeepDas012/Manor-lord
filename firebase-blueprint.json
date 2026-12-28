@@ -1,0 +1,144 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private profile record for an authenticated player who saves Aldervale Manor games to the cloud.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address (PII, owner-only).",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from the player's Google account.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional avatar image URL from Google Auth.",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user record was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user record was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "GameSave": {
+      "title": "Cloud Game Save",
+      "description": "A saved Aldervale Manor dynasty snapshot belonging to a single authenticated player.",
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "description": "Save slot document identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who owns this save file.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Player-facing label for the save slot.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lordName": {
+          "type": "string",
+          "description": "Current reigning lord name for quick slot preview.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "year": {
+          "type": "number",
+          "description": "In-game year stored in the save."
+        },
+        "season": {
+          "type": "string",
+          "enum": ["Spring", "Summer", "Autumn", "Winter"],
+          "description": "In-game season stored in the save."
+        },
+        "day": {
+          "type": "number",
+          "description": "In-game day within the season."
+        },
+        "population": {
+          "type": "number",
+          "description": "Number of living villagers."
+        },
+        "treasury": {
+          "type": "number",
+          "description": "Treasury crowns balance."
+        },
+        "score": {
+          "type": "number",
+          "description": "Current dynasty estate score."
+        },
+        "world": {
+          "type": "object",
+          "description": "Full native map representation of the serialized Aldervale Manor WorldState (excluding transient particles and floatingTexts)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this save slot was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this save slot was last overwritten."
+        }
+      },
+      "required": [
+        "slotId",
+        "ownerId",
+        "label",
+        "lordName",
+        "year",
+        "season",
+        "day",
+        "population",
+        "treasury",
+        "score",
+        "world",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player profile documents containing Google account PII, readable and writable only by the owner."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/GameSave" },
+      "description": "Cloud game save slot documents scoped strictly under the owning player's profile."
+    }
+  }
+}

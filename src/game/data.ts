@@ -46,24 +46,26 @@ export const HAIR_COLORS = ['#3b2a1d', '#5c3d22', '#261e1a', '#8c5a2b', '#b88e4d
 export const TUNIC_COLORS = ['#566d4a', '#7c5338', '#465d75', '#8b463d', '#6e5c45', '#5d4d6b', '#4d6f6a', '#937846'];
 
 export const JOB_DEFS: Record<JobId, JobDef> = {
-  Unassigned: { id: 'Unassigned', label: 'Laborer', baseWage: 2, summary: 'Odd jobs and hauling', combat: false },
+  Unassigned: { id: 'Unassigned', label: 'Laborer', baseWage: 2, summary: 'Odd jobs, hauling & assisting builds', combat: false },
+  Builder: { id: 'Builder', label: 'Builder', baseWage: 6, buildingType: 'builder_yard', summary: 'Constructs & upgrades town buildings fast', combat: false },
   Child: { id: 'Child', label: 'Child', baseWage: 0, summary: 'Grows into a youth at age 12', combat: false },
   Farmer: { id: 'Farmer', label: 'Farmer', baseWage: 4, buildingType: 'farm', summary: 'Grows grain based on weather & soil', combat: false },
   Woodcutter: { id: 'Woodcutter', label: 'Woodcutter', baseWage: 4, buildingType: 'timber_mill', summary: 'Fells timber for building & winter fuel', combat: false },
   Miner: { id: 'Miner', label: 'Stone Mason', baseWage: 5, buildingType: 'quarry', summary: 'Extracts stone and iron ore', combat: false },
   Baker: { id: 'Baker', label: 'Baker', baseWage: 5, buildingType: 'bakery', summary: 'Bakes grain into nutritious bread', combat: false },
-  Blacksmith: { id: 'Blacksmith', label: 'Blacksmith', baseWage: 6, buildingType: 'smithy', summary: 'Forges tools and arms the guard', combat: false },
+  Blacksmith: { id: 'Blacksmith', label: 'Blacksmith', baseWage: 6, buildingType: 'smithy', summary: 'Forges iron tools & arms the guard', combat: false },
   Merchant: { id: 'Merchant', label: 'Merchant', baseWage: 6, buildingType: 'market', summary: 'Boosts tariff revenue & trade deals', combat: false },
   Tavernkeeper: { id: 'Tavernkeeper', label: 'Tavernkeeper', baseWage: 5, buildingType: 'tavern', summary: 'Brews ale & eases villager stress', combat: false },
   Apothecary: { id: 'Apothecary', label: 'Apothecary', baseWage: 6, buildingType: 'apothecary', summary: 'Gathers herbs & cures sickness', combat: false },
   Weaver: { id: 'Weaver', label: 'Weaver', baseWage: 4, buildingType: 'weaver', summary: 'Spins wool into warm winter cloth', combat: false },
   Scholar: { id: 'Scholar', label: 'Steward', baseWage: 6, buildingType: 'chapel', summary: 'Calms unrest & writes chronicles', combat: false },
-  Guard: { id: 'Guard', label: 'Village Guard', baseWage: 7, buildingType: 'watchtower', summary: 'Local militia protecting the village', combat: true },
+  Guard: { id: 'Guard', label: 'Village Guard', baseWage: 7, buildingType: 'watchtower', summary: 'Local militia protecting the town', combat: true },
   Mercenary: { id: 'Mercenary', label: 'Mercenary', baseWage: 14, buildingType: 'watchtower', summary: 'Elite sellsword; deserts if unpaid', combat: true },
 };
 
 export const ASSIGNABLE_JOBS: JobId[] = [
   'Unassigned',
+  'Builder',
   'Farmer',
   'Woodcutter',
   'Miner',
@@ -160,6 +162,203 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
     capacity: 0, workerSlots: 1, jobProvided: 'Weaver', width: 68, height: 54, preferredZone: 'village',
     summary: 'Turns wool into warm cloth protecting winter health.', buildable: true,
   },
+  builder_yard: {
+    type: 'builder_yard', label: 'Builder’s Guild', costGold: 52, costTimber: 18, costStone: 10, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Builder', width: 78, height: 58, preferredZone: 'village',
+    summary: 'Trains Builders and boosts town construction speed by +35%.', buildable: true,
+  },
+  windmill: {
+    type: 'windmill', label: 'Windmill', costGold: 64, costTimber: 20, costStone: 12, upkeep: 2,
+    capacity: 0, workerSlots: 2, jobProvided: 'Farmer', width: 70, height: 82, preferredZone: 'farmland',
+    summary: 'Grinds harvest wheat faster, multiplying bread output.', buildable: true,
+  },
+  granary: {
+    type: 'granary', label: 'Town Granary', costGold: 58, costTimber: 18, costStone: 16, upkeep: 2,
+    capacity: 0, workerSlots: 1, jobProvided: 'Unassigned', width: 74, height: 62, preferredZone: 'village',
+    summary: 'Protects winter food stores and lifts town prestige.', buildable: true,
+  },
+  guildhall: {
+    type: 'guildhall', label: 'Town Guildhall', costGold: 135, costTimber: 24, costStone: 30, upkeep: 5,
+    capacity: 2, workerSlots: 2, jobProvided: 'Merchant', width: 96, height: 74, preferredZone: 'village',
+    summary: 'Grand civic hall boosting prestige, trade profit, and loyalty.', buildable: true,
+  },
+  barracks: {
+    type: 'barracks', label: 'Guard Barracks', costGold: 78, costTimber: 20, costStone: 20, upkeep: 3,
+    capacity: 4, workerSlots: 2, jobProvided: 'Guard', width: 84, height: 64, preferredZone: 'hill',
+    summary: 'Houses and trains town militia for stronger defense.', buildable: true,
+  },
+};
+
+export const TALENT_DEFS: Record<import('./types').TalentId, import('./types').TalentDef> = {
+  master_builder: {
+    id: 'master_builder',
+    label: 'Master Builder',
+    summary: '+40% building construction speed',
+    preferredJob: 'Builder',
+  },
+  green_thumb: {
+    id: 'green_thumb',
+    label: 'Green Thumb',
+    summary: '+30% grain harvest yield',
+    preferredJob: 'Farmer',
+  },
+  sharp_eye: {
+    id: 'sharp_eye',
+    label: 'Sharp Eye',
+    summary: '+25% guard & raid combat power',
+    preferredJob: 'Guard',
+  },
+  silver_tongue: {
+    id: 'silver_tongue',
+    label: 'Silver Tongue',
+    summary: '+30% market tariff & trade bonus',
+    preferredJob: 'Merchant',
+  },
+  healers_touch: {
+    id: 'healers_touch',
+    label: 'Healer’s Touch',
+    summary: 'Cures sickness twice as reliably',
+    preferredJob: 'Apothecary',
+  },
+  iron_will: {
+    id: 'iron_will',
+    label: 'Iron Will',
+    summary: '-35% stress gain in hardship',
+  },
+  quick_learner: {
+    id: 'quick_learner',
+    label: 'Quick Learner',
+    summary: '+50% craft skill XP growth',
+  },
+  stoneborn: {
+    id: 'stoneborn',
+    label: 'Stoneborn',
+    summary: '+30% quarry stone & iron output',
+    preferredJob: 'Miner',
+  },
+  hearth_keeper: {
+    id: 'hearth_keeper',
+    label: 'Hearth Keeper',
+    summary: '+25% comfort at bakery & tavern',
+    preferredJob: 'Tavernkeeper',
+  },
+  natural_leader: {
+    id: 'natural_leader',
+    label: 'Natural Leader',
+    summary: 'Steadies neighbor loyalty & morale',
+    preferredJob: 'Scholar',
+  },
+};
+
+export const TALENT_IDS = Object.keys(TALENT_DEFS) as import('./types').TalentId[];
+
+export const CRAFTING_RECIPES: import('./types').CraftingRecipe[] = [
+  {
+    id: 'bake_loaves',
+    label: 'Bake Hearth Loaves',
+    summary: 'Mill grain into fresh bread loaves for the town.',
+    goldCost: 0,
+    inputs: { grain: 10 },
+    outputs: { bread: 14 },
+  },
+  {
+    id: 'forge_tools',
+    label: 'Forge Iron Tools',
+    summary: 'Craft steel hammers & saws (+3 Tools, speeds building & trade).',
+    goldCost: 6,
+    inputs: { iron: 4, timber: 6 },
+    outputs: {},
+    toolsDelta: 3,
+    prestigeDelta: 4,
+    requiresBuilding: 'smithy',
+  },
+  {
+    id: 'weave_cloth',
+    label: 'Spin Winter Cloth',
+    summary: 'Turn wool bundles into warm cloaks & tunics.',
+    goldCost: 0,
+    inputs: { wool: 8 },
+    outputs: { cloth: 7 },
+    moraleDelta: 2,
+  },
+  {
+    id: 'brew_ale',
+    label: 'Brew Spiced Ale',
+    summary: 'Turn grain into kegs of ale to ease stress.',
+    goldCost: 2,
+    inputs: { grain: 8 },
+    outputs: { ale: 9 },
+    moraleDelta: 3,
+  },
+  {
+    id: 'compound_tonic',
+    label: 'Prepare Herbal Tonics',
+    summary: 'Infuse herbs to soothe sickness & lift town spirits.',
+    goldCost: 4,
+    inputs: { herbs: 5 },
+    outputs: {},
+    moraleDelta: 6,
+    prestigeDelta: 3,
+  },
+  {
+    id: 'dress_stone',
+    label: 'Cut Dressed Ashlar',
+    summary: 'Shape raw timber & stone into refined manor masonry (+10 Prestige).',
+    goldCost: 8,
+    inputs: { stone: 10, timber: 6 },
+    outputs: {},
+    prestigeDelta: 10,
+  },
+];
+
+export const RECRUIT_QUOTES: Partial<Record<JobId, string[]>> = {
+  Builder: [
+    'Give me good oak and three steady hands—I’ll raise your hall before frost.',
+    'My mallet has framed chapels and granaries across three shires.',
+    'A strong roof buys a town fifty years of peace, my Lord.',
+  ],
+  Farmer: [
+    'I can read rainclouds better than any priest reads Latin.',
+    'Show me black loam and I’ll fill your granary by harvest.',
+  ],
+  Blacksmith: [
+    'Steel holds better when folded twice over pine charcoal.',
+    'Tools, hinges, or halberds—my forge never sleeps cold.',
+  ],
+  Miner: [
+    'Iron veins hide under the limestone ridge if you know where to listen.',
+    'Hard stone breaks weak picks, not mine.',
+  ],
+  Merchant: [
+    'I have caravan contacts all along the river road, my Lord.',
+    'Fair tariffs bring full wagons—and full coffers.',
+  ],
+  Apothecary: [
+    'Boil willow bark at dawn before the fever settles in the lungs.',
+    'Every valley hides its own remedies if someone walks the woods.',
+  ],
+  Guard: [
+    'Give me a spear and a hearth to defend; I won’t step back.',
+    'I know bandit tracks in mud and snow alike.',
+  ],
+  Mercenary: [
+    'Pay on the bell and I’ll break any raider who crosses that bridge.',
+    'My blade asks no favors—only silver when the season turns.',
+  ],
+  Baker: [
+    'Warm rye loaves keep a restless village smiling.',
+    'Give me dry flour and a brick oven by sunrise.',
+  ],
+  Tavernkeeper: [
+    'Good ale loosens tired shoulders and tight tongues.',
+    'Every happy town needs a bright hearth at dusk.',
+  ],
+  Weaver: [
+    'Warm wool cloaks save more lives than physicians in January.',
+  ],
+  Scholar: [
+    'Ledgers, treaties, and calm counsel—a growing town needs all three.',
+  ],
 };
 
 export const STORY_EVENTS: StoryEvent[] = [

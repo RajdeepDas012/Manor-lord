@@ -14,6 +14,7 @@ export type MentalState = 'Thriving' | 'Content' | 'Anxious' | 'Melancholy' | 'B
 
 export type JobId =
   | 'Unassigned'
+  | 'Builder'
   | 'Farmer'
   | 'Woodcutter'
   | 'Miner'
@@ -42,7 +43,12 @@ export type BuildingType =
   | 'chapel'
   | 'bank'
   | 'watchtower'
-  | 'weaver';
+  | 'weaver'
+  | 'builder_yard'
+  | 'windmill'
+  | 'granary'
+  | 'guildhall'
+  | 'barracks';
 
 export type CommodityId =
   | 'grain'
@@ -73,6 +79,71 @@ export interface DialogueMessage {
   thought?: string;
   timestamp: string;
   isError?: boolean;
+}
+
+export type TalentId =
+  | 'master_builder'
+  | 'green_thumb'
+  | 'sharp_eye'
+  | 'silver_tongue'
+  | 'healers_touch'
+  | 'iron_will'
+  | 'quick_learner'
+  | 'stoneborn'
+  | 'hearth_keeper'
+  | 'natural_leader';
+
+export type TalentTier = 'Common' | 'Skilled' | 'Master';
+
+export interface VillagerTalent {
+  id: TalentId;
+  tier: TalentTier;
+}
+
+export interface TalentDef {
+  id: TalentId;
+  label: string;
+  summary: string;
+  preferredJob?: JobId;
+}
+
+export interface NpcBrain {
+  mood: 'Content' | 'Hopeful' | 'Worried' | 'Resentful' | 'Exhausted' | 'Inspired' | 'Grieving' | 'Focused';
+  opinion: 'Devoted' | 'Respectful' | 'Neutral' | 'Wary' | 'Bitter';
+  personalGoal: string;
+  gossipTopic: string;
+  memories: string[];
+  recentSocialPartner?: string;
+}
+
+export interface RecruitCandidate {
+  id: string;
+  name: string;
+  surname: string;
+  sex: Sex;
+  age: number;
+  job: JobId;
+  trait: PersonalityTrait;
+  skill: number;
+  combatSkill: number;
+  talent: VillagerTalent;
+  signOnFee: number;
+  expectedWage: number;
+  quote: string;
+  isMercenary: boolean;
+}
+
+export interface CraftingRecipe {
+  id: string;
+  label: string;
+  summary: string;
+  goldCost: number;
+  inputs: Partial<Record<CommodityId, number>>;
+  outputs: Partial<Record<CommodityId, number>>;
+  toolsDelta?: number;
+  prestigeDelta?: number;
+  moraleDelta?: number;
+  requiresBuilding?: BuildingType;
 }
 
 export interface Villager {
@@ -140,9 +211,12 @@ export interface Villager {
   speechTimer: number;
   hitFlash: number;
 
-  // AI memory & dialogue history
+  // AI memory, talent & NPC brain
+  talents?: VillagerTalent[];
+  brain?: NpcBrain;
   lastMemory: string;
   chatHistory: DialogueMessage[];
+  socialCooldown?: number;
 }
 
 export interface Building {
@@ -352,6 +426,11 @@ export interface WorldState {
   totalDeaths: number;
   raidsRepelled: number;
   score: number;
+
+  // Town crafting & recruitment
+  craftedTools?: number;
+  recruits?: RecruitCandidate[];
+  recruitRefreshCost?: number;
 }
 
 export interface JobDef {

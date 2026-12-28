@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import {
   Cloud,
   CloudLightning,
@@ -5,6 +6,7 @@ import {
   CloudSnow,
   Coins,
   FastForward,
+  HardDrive,
   Heart,
   Pause,
   Play,
@@ -23,10 +25,12 @@ import { WorldState } from '../game/types';
 interface TopBarProps {
   state: WorldState;
   muted: boolean;
+  user: User | null;
   onSetSpeed: (speed: 0 | 1 | 2 | 4) => void;
   onSkipSeason: () => void;
   onToggleMute: () => void;
   onSave: () => void;
+  onOpenAccount: () => void;
   onOpenPause: () => void;
 }
 
@@ -41,10 +45,12 @@ function WeatherGlyph({ weather }: { weather: WorldState['weather'] }) {
 export function TopBar({
   state,
   muted,
+  user,
   onSetSpeed,
   onSkipSeason,
   onToggleMute,
   onSave,
+  onOpenAccount,
   onOpenPause,
 }: TopBarProps) {
   const living = getLivingVillagers(state).length;
@@ -54,9 +60,14 @@ export function TopBar({
   const rankName = CHARTER_RANKS[state.rankIndex]?.name ?? 'Hamlet';
   const totalDebt = state.loans.reduce((s, l) => s + l.remaining, 0);
 
+  const hh = Math.floor(state.hour) % 24;
+  const mm = Math.floor((state.hour - Math.floor(state.hour)) * 60);
+  const clockStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  const isNight = state.hour >= 18.0 || state.hour < 6.0;
+
   return (
     <header className="h-12 w-full bg-[#1b1611]/95 border-b border-[#594936]/75 px-4 flex items-center justify-between gap-4 text-xs z-20 shrink-0">
-      {/* Left: Date, Weather & Rank */}
+      {/* Left: Date, Time, Weather & Rank */}
       <div className="flex items-center gap-3 min-w-0">
         <span
           className="text-sm font-semibold text-[#f3e7d0] whitespace-nowrap shrink-0"
@@ -67,6 +78,10 @@ export function TopBar({
         <span className="text-[#6d5b46]" aria-hidden="true">·</span>
         <span className="tabular-nums text-[#e6d7ba] whitespace-nowrap shrink-0">
           {state.season} {state.day}, {state.year}
+        </span>
+        <span className="text-[#6d5b46]" aria-hidden="true">·</span>
+        <span className="tabular-nums text-[#f0cf86] whitespace-nowrap shrink-0" title="15 real minutes per Day and 15 real minutes per Night at 1x speed">
+          {clockStr} {isNight ? 'Night' : 'Day'}
         </span>
         <span className="text-[#6d5b46]" aria-hidden="true">·</span>
         <span className="flex items-center gap-1.5 text-[#d7c8ac] whitespace-nowrap shrink-0">
@@ -161,10 +176,31 @@ export function TopBar({
         <button
           type="button"
           onClick={onSave}
-          title="Save Dynasty"
+          title="Save Dynasty to Device Storage"
           className="p-1.5 text-[#c9b99e] hover:text-[#f6ecd7] cursor-pointer"
         >
           <Save className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAccount}
+          title={user ? `${user.email || user.displayName} — Device Save Files` : 'Account & Save Files (PC / Mobile)'}
+          className="px-2 py-1 bg-[#282019] hover:bg-[#362c22] border border-[#4f4030] text-[#e5d5b7] rounded-sm cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+        >
+          {user?.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-4 h-4 rounded-full object-cover"
+            />
+          ) : (
+            <HardDrive className={`w-3.5 h-3.5 ${user ? 'text-[#89c497]' : 'text-[#d4a24c]'}`} />
+          )}
+          <span className="hidden md:inline max-w-[96px] truncate">
+            {user ? user.displayName?.split(' ')[0] || 'Saves' : 'Saves'}
+          </span>
         </button>
 
         <button

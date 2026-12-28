@@ -1,12 +1,24 @@
+import type { User } from 'firebase/auth';
+import { HardDrive } from 'lucide-react';
 import { ART_ASSETS } from '../game/data';
 
 interface TitleScreenProps {
   hasSave: boolean;
+  user: User | null;
+  localSaveCount: number;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenAccount: () => void;
 }
 
-export function TitleScreen({ hasSave, onStartNew, onContinue }: TitleScreenProps) {
+export function TitleScreen({
+  hasSave,
+  user,
+  localSaveCount,
+  onStartNew,
+  onContinue,
+  onOpenAccount,
+}: TitleScreenProps) {
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#181410]">
       {/* Animated painterly village backdrop */}
@@ -31,6 +43,31 @@ export function TitleScreen({ hasSave, onStartNew, onContinue }: TitleScreenProp
             background: 'linear-gradient(180deg, rgba(20,16,12,0.28) 0%, rgba(20,16,12,0) 35%, rgba(20,16,12,0.58) 100%)',
           }}
         />
+      </div>
+
+      {/* Top-right Google Sign-In / Device Saves */}
+      <div className="absolute top-6 right-6 md:right-10 z-20">
+        <button
+          type="button"
+          onClick={onOpenAccount}
+          className="px-3.5 py-2 bg-[#1c1611]/85 hover:bg-[#2a2119] border border-[#6c573c]/80 text-[#f1e4cb] text-xs font-medium rounded-sm flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+        >
+          {user?.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-4.5 h-4.5 rounded-full object-cover"
+            />
+          ) : (
+            <HardDrive className="w-3.5 h-3.5 text-[#d4a24c]" />
+          )}
+          <span>
+            {user
+              ? `${user.displayName?.split(' ')[0] || 'Account'} · ${localSaveCount} Device ${localSaveCount === 1 ? 'Save' : 'Saves'}`
+              : 'Account & Device Saves'}
+          </span>
+        </button>
       </div>
 
       {/* Left-aligned Heraldic Lockup */}
