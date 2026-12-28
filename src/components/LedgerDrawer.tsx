@@ -1,14 +1,19 @@
 import { useState } from 'react';
 import {
   ArrowUpCircle,
+  Check,
   Coins,
+  Crown,
+  Flame,
   Hammer,
   Landmark,
   RefreshCw,
   ScrollText,
+  Shield,
   Sparkles,
   Sprout,
   Store,
+  Swords,
   Truck,
   UserPlus,
   Users,
@@ -19,9 +24,13 @@ import {
   ART_ASSETS,
   ASSIGNABLE_JOBS,
   BUILDING_BLUEPRINTS,
+  BURGAGE_EXTENSION_DEFS,
   CHARTER_RANKS,
   CRAFTING_RECIPES,
+  DEV_PERKS,
   JOB_DEFS,
+  MANOR_POLICIES,
+  SETTLEMENT_LEVEL_NAMES,
   TALENT_DEFS,
 } from '../game/data';
 import {
@@ -30,12 +39,25 @@ import {
   getFarmStageLabel,
   getGuardCount,
   getLivingVillagers,
+  getMarketFulfillment,
   getMentalState,
   getVillagerTradeOffers,
 } from '../game/simulation';
-import { BuildingType, CommodityId, JobId, StoryEvent, TaxPolicy, WorldState } from '../game/types';
+import {
+  BuildingType,
+  BurgageExtension,
+  CommodityId,
+  DevBranch,
+  DevPerkId,
+  JobId,
+  MilitiaStance,
+  PolicyId,
+  StoryEvent,
+  TaxPolicy,
+  WorldState,
+} from '../game/types';
 
-export type LedgerTab = 'people' | 'recruit' | 'town' | 'economy' | 'dynasty';
+export type LedgerTab = 'people' | 'recruit' | 'town' | 'economy' | 'manor' | 'dynasty';
 
 interface LedgerDrawerProps {
   tab: LedgerTab;
@@ -61,6 +83,16 @@ interface LedgerDrawerProps {
   onUpgradeBuild: (buildingId: string) => void;
   onStartBuild: (type: BuildingType | null) => void;
   onPetitionGenerated: (event: StoryEvent) => void;
+  onUnlockPerk: (perkId: DevPerkId) => void;
+  onTogglePolicy: (policyId: PolicyId) => void;
+  onInstallBurgageExt: (buildingId: string, ext: BurgageExtension) => void;
+  onBuyLivestock: (kind: 'oxen' | 'sheep' | 'horses') => void;
+  onUnlockTradeRoute: (routeId: string) => void;
+  onTaxRegionalWealth: () => void;
+  onSetMilitiaStance: (stance: MilitiaStance) => void;
+  onUpgradeRetinue: () => void;
+  onRaidBanditCamp: (campId: string) => void;
+  onClaimInfluence: () => void;
 }
 
 export function LedgerDrawer({
@@ -87,6 +119,16 @@ export function LedgerDrawer({
   onUpgradeBuild,
   onStartBuild,
   onPetitionGenerated,
+  onUnlockPerk,
+  onTogglePolicy,
+  onInstallBurgageExt,
+  onBuyLivestock,
+  onUnlockTradeRoute,
+  onTaxRegionalWealth,
+  onSetMilitiaStance,
+  onUpgradeRetinue,
+  onRaidBanditCamp,
+  onClaimInfluence,
 }: LedgerDrawerProps) {
   const [peopleFilter, setPeopleFilter] = useState<'living' | 'memorial'>('living');
   const [economyView, setEconomyView] = useState<'market' | 'caravan'>('market');
@@ -100,6 +142,9 @@ export function LedgerDrawer({
   const yieldRate = Math.round(getDepositYieldRate(state) * 100);
   const rank = CHARTER_RANKS[state.rankIndex];
   const nextRank = CHARTER_RANKS[state.rankIndex + 1];
+  const fulfillment = getMarketFulfillment(state);
+  const settlementName = SETTLEMENT_LEVEL_NAMES[Math.max(0, Math.min(SETTLEMENT_LEVEL_NAMES.length - 1, (state.settlementLevel ?? 1) - 1))];
+  const hasTradingPost = state.buildings.some((b) => b.built && b.type === 'trading_post');
 
   async function handleRequestPetition() {
     if (petitionLoading) return;
@@ -152,6 +197,7 @@ export function LedgerDrawer({
     { id: 'recruit', label: 'Recruit', icon: UserPlus },
     { id: 'town', label: 'Town & Craft', icon: Hammer },
     { id: 'economy', label: 'Economy', icon: Landmark },
+    { id: 'manor', label: 'Manor & Tech', icon: Crown },
     { id: 'dynasty', label: 'Dynasty', icon: ScrollText },
   ];
 
@@ -393,6 +439,53 @@ export function LedgerDrawer({
                   )}
                 </section>
 
+                {/* Permanent Trade Routes (Trading Post) */}
+                <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                        <Store className="w-4 h-4 text-[#d4a24c]" />
+                        <span>Permanent Trade Routes</span>
+                      </h3>
+                      <p className="text-[11px] text-[#a9987d]">
+                        {hasTradingPost
+                          ? 'Trading Post active: established routes exchange wares automatically each dawn.'
+                          : 'Build a Trading Post to open automated regional trade routes.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[#332a20]">
+                    {(state.tradeRoutes ?? []).map((route) => {
+                      const label = state.commodities[route.commodity]?.label ?? route.commodity;
+                      const canOpen = hasTradingPost && !route.unlocked && (state.regionalWealth ?? 0) >= route.unlockCost;
+                      return (
+                        <div key={route.id} className="py-2 flex items-center justify-between gap-2 tabular-nums">
+                          <div className="min-w-0">
+                            <div className="text-[#f1e4c9] font-medium">
+                              {route.mode === 'export' ? 'Export' : 'Import'} {label} ({route.town})
+                            </div>
+                            <div className="text-[10.5px] text-[#a6957b]">
+                              {route.dailyVolume}/day @ {route.unitPrice}c/ea · {route.unlocked ? 'Active Route' : `Charter ${route.unlockCost}w`}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={route.unlocked || !canOpen}
+                            onClick={() => onUnlockTradeRoute(route.id)}
+                            className={`px-2.5 py-1 text-[11px] rounded-sm shrink-0 cursor-pointer disabled:opacity-40 ${
+                              route.unlocked
+                                ? 'bg-[#253324] border border-[#4e6d4b] text-[#cce6c8]'
+                                : 'bg-[#362b1c] hover:bg-[#463825] border border-[#7c6137] text-[#f5dfb1]'
+                            }`}
+                          >
+                            {route.unlocked ? 'Open' : `Charter (${route.unlockCost}w)`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 {/* Direct Trade with Townspeople (Farmers, Fishers, Woodcutters, Miners, Merchants...) */}
                 <section className="space-y-2.5">
                   <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
@@ -457,6 +550,60 @@ export function LedgerDrawer({
 
             {economyView === 'market' && (
               <>
+            {/* Regional Wealth & Manor Tithe + Livestock Herd */}
+            <section className="space-y-3 pb-4 border-b border-[#3a2f23]">
+              <div className="flex items-center justify-between gap-2 bg-[#262019] border border-[#473a2c] p-2.5 rounded-sm tabular-nums">
+                <div>
+                  <div className="text-[11px] text-[#b4a183]">Settlement Regional Wealth</div>
+                  <div className="text-base font-semibold text-[#f5e3ba]">{Math.round(state.regionalWealth ?? 85)}w</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={(state.regionalWealth ?? 0) < 25}
+                  onClick={onTaxRegionalWealth}
+                  className="px-2.5 py-1.5 text-[11px] bg-[#362b1c] hover:bg-[#463825] disabled:opacity-40 border border-[#7c6137] text-[#f5dfb1] rounded-sm cursor-pointer"
+                >
+                  Collect 35% Manor Tithe
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[#c7b79b] tabular-nums">
+                  <span className="font-semibold text-[#f0e1c4]">Estate Livestock Herd</span>
+                  <span>Oxen speed builds &amp; plows · Sheep yield wool</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 tabular-nums">
+                  <button
+                    type="button"
+                    disabled={state.treasury < 28}
+                    onClick={() => onBuyLivestock('oxen')}
+                    className="p-2 bg-[#282119] hover:bg-[#342b21] disabled:opacity-40 border border-[#524332] rounded-sm text-left cursor-pointer"
+                  >
+                    <div className="text-[#f3e6cc] font-semibold">Oxen: {state.livestock?.oxen ?? 0}</div>
+                    <div className="text-[10.5px] text-[#d4a24c]">Buy Ox (28c)</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={state.treasury < 18}
+                    onClick={() => onBuyLivestock('sheep')}
+                    className="p-2 bg-[#282119] hover:bg-[#342b21] disabled:opacity-40 border border-[#524332] rounded-sm text-left cursor-pointer"
+                  >
+                    <div className="text-[#f3e6cc] font-semibold">Sheep: {state.livestock?.sheep ?? 0}</div>
+                    <div className="text-[10.5px] text-[#d4a24c]">Buy Sheep (18c)</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={state.treasury < 36}
+                    onClick={() => onBuyLivestock('horses')}
+                    className="p-2 bg-[#282119] hover:bg-[#342b21] disabled:opacity-40 border border-[#524332] rounded-sm text-left cursor-pointer"
+                  >
+                    <div className="text-[#f3e6cc] font-semibold">Horses: {state.livestock?.horses ?? 0}</div>
+                    <div className="text-[10.5px] text-[#d4a24c]">Buy Horse (36c)</div>
+                  </button>
+                </div>
+              </div>
+            </section>
+
             {/* Tax Policies */}
             <section className="space-y-3 pb-4 border-b border-[#3a2f23]">
               <div className="flex items-center justify-between">
@@ -657,6 +804,231 @@ export function LedgerDrawer({
             </section>
               </>
             )}
+          </>
+        )}
+
+        {/* ================= MANOR LORDS: APPROVAL, TECH TREE, POLICIES & MILITIA ================= */}
+        {tab === 'manor' && (
+          <>
+            {/* Settlement Level, Approval & Market Fulfillment */}
+            <section className="space-y-3 pb-4 border-b border-[#3a2f23]">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                    <Crown className="w-4 h-4 text-[#d4a24c]" />
+                    <span>{settlementName} · Lv.{state.settlementLevel ?? 1}</span>
+                  </h3>
+                  <p className="text-[11px] text-[#a9987d]">
+                    {(state.approval ?? 64) >= 50
+                      ? 'Approval >= 50%: New settler families immigrate every 5 days.'
+                      : 'Approval below 50%: Fulfill market needs or cut taxes to attract settlers.'}
+                  </p>
+                </div>
+                <div className="text-right tabular-nums shrink-0">
+                  <div className={`text-base font-semibold ${(state.approval ?? 64) >= 50 ? 'text-[#9bd48e]' : 'text-[#f08b6d]'}`}>
+                    {Math.round(state.approval ?? 64)}%
+                  </div>
+                  <div className="text-[10px] text-[#a9987d]">Approval</div>
+                </div>
+              </div>
+
+              {/* Market Fulfillment Breakdown */}
+              <div className="grid grid-cols-2 gap-1.5 bg-[#251f18] border border-[#3e3226] p-2.5 rounded-sm text-[11px] tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#c7b79b]">Food Variety</span>
+                  <span className={fulfillment.foodVariety >= 2 ? 'text-[#9bd48e]' : 'text-[#e5c16c]'}>{fulfillment.foodVariety}/4 types</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#c7b79b]">Firewood Fuel</span>
+                  <span className={fulfillment.hasFirewood ? 'text-[#9bd48e]' : 'text-[#f08b6d]'}>{fulfillment.hasFirewood ? 'Supplied' : 'Low'}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#c7b79b]">Clothing</span>
+                  <span className={fulfillment.hasClothing ? 'text-[#9bd48e]' : 'text-[#a6957b]'}>{fulfillment.hasClothing ? 'Supplied' : 'Scarce'}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#c7b79b]">Church &amp; Tavern</span>
+                  <span className={fulfillment.hasChapel && fulfillment.hasTavern ? 'text-[#9bd48e]' : 'text-[#e5c16c]'}>
+                    {fulfillment.hasChapel ? 'Church' : '–'} / {fulfillment.hasTavern ? 'Tavern' : '–'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Shire Influence */}
+              <div className="flex items-center justify-between gap-2 bg-[#262019] border border-[#473a2c] p-2.5 rounded-sm tabular-nums">
+                <div>
+                  <div className="text-[11px] text-[#b4a183]">Shire Influence</div>
+                  <div className="text-sm font-semibold text-[#f5e3ba]">{Math.round(state.influence ?? 60)} Influence</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={(state.influence ?? 0) < 100}
+                  onClick={onClaimInfluence}
+                  className="px-2.5 py-1.5 text-[11px] bg-[#362b1c] hover:bg-[#463825] disabled:opacity-40 border border-[#7c6137] text-[#f5dfb1] rounded-sm cursor-pointer"
+                >
+                  Claim Shire Honor (100 Inf)
+                </button>
+              </div>
+            </section>
+
+            {/* 4-Branch Settlement Development Tree */}
+            <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
+                  Development Tree
+                </h3>
+                <span className="text-[11px] font-semibold text-[#e6be6c] tabular-nums">
+                  Available Points: {state.devPoints ?? 0}
+                </span>
+              </div>
+
+              {(['Farming', 'Forestry', 'Trade', 'Manor'] as DevBranch[]).map((branch) => {
+                const perks = DEV_PERKS.filter((p) => p.branch === branch);
+                return (
+                  <div key={branch} className="space-y-1.5 bg-[#241e18] border border-[#3d3125] p-2.5 rounded-sm">
+                    <div className="text-[11px] font-semibold text-[#d4a24c] uppercase tracking-wider">{branch}</div>
+                    <div className="space-y-1.5">
+                      {perks.map((perk) => {
+                        const unlocked = (state.unlockedPerks ?? []).includes(perk.id);
+                        const prereqMet = !perk.requires || (state.unlockedPerks ?? []).includes(perk.requires);
+                        const canUnlock = !unlocked && prereqMet && (state.devPoints ?? 0) >= 1;
+                        return (
+                          <div key={perk.id} className="flex items-center justify-between gap-2 pt-1 border-t border-[#32281e] first:border-t-0 first:pt-0">
+                            <div className="min-w-0">
+                              <div className="text-[#f1e4c9] font-medium flex items-center gap-1">
+                                {unlocked && <Check className="w-3 h-3 text-[#8fd182]" />}
+                                <span>{perk.label}</span>
+                              </div>
+                              <div className="text-[10.5px] text-[#a9987d]">{perk.summary}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canUnlock}
+                              onClick={() => onUnlockPerk(perk.id)}
+                              className={`px-2 py-1 text-[10.5px] rounded-sm shrink-0 cursor-pointer disabled:opacity-40 ${
+                                unlocked
+                                  ? 'bg-[#253324] border border-[#4d6b4a] text-[#cde8c9]'
+                                  : 'bg-[#d4a24c] hover:bg-[#e3b562] text-[#1a140f] font-semibold'
+                              }`}
+                            >
+                              {unlocked ? 'Learned' : prereqMet ? 'Learn (1pt)' : 'Locked'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+
+            {/* Manor Charter Policies */}
+            <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+              <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                <Flame className="w-4 h-4 text-[#d4a24c]" />
+                <span>Manor Charter Policies</span>
+              </h3>
+              <div className="grid grid-cols-1 gap-2">
+                {MANOR_POLICIES.map((pol) => {
+                  const active = (state.policies ?? []).includes(pol.id);
+                  return (
+                    <div key={pol.id} className="p-2.5 bg-[#251f18] border border-[#403428] rounded-sm flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#f2e5cb]">{pol.label}</div>
+                        <div className="text-[10.5px] text-[#a9987d]">{pol.summary}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePolicy(pol.id)}
+                        className={`px-2.5 py-1 text-[11px] rounded-sm shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[#d4a24c] text-[#1a140f] font-semibold'
+                            : 'bg-[#2e261e] hover:bg-[#3a3026] border border-[#564533] text-[#e5d5b7]'
+                        }`}
+                      >
+                        {active ? 'Active' : 'Enact'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Militia Rally, Retinue Armor & Bandit Camps */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#f3e6cc] flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                  <Shield className="w-4 h-4 text-[#d4a24c]" />
+                  <span>Militia, Retinue &amp; Bandit Camps</span>
+                </h3>
+                <span className="text-[11px] text-[#d9bd83] tabular-nums">Power {totalPower}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['work', 'rally', 'patrol'] as MilitiaStance[]).map((stance) => {
+                  const active = (state.militiaStance ?? 'work') === stance;
+                  return (
+                    <button
+                      key={stance}
+                      type="button"
+                      onClick={() => onSetMilitiaStance(stance)}
+                      className={`py-1.5 text-[11px] rounded-sm cursor-pointer capitalize ${
+                        active
+                          ? 'bg-[#d4a24c] text-[#1a140f] font-semibold'
+                          : 'bg-[#282119] hover:bg-[#342b21] border border-[#4e4031] text-[#dfd0b3]'
+                      }`}
+                    >
+                      {stance === 'work' ? 'Stand Down' : stance === 'rally' ? 'Rally Square' : 'Border Patrol'}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 bg-[#262019] border border-[#473a2c] p-2.5 rounded-sm tabular-nums">
+                <div>
+                  <div className="text-[#f1e4c9] font-medium">Lord&apos;s Retinue Armor · Tier {state.retinueTier ?? 1}/3</div>
+                  <div className="text-[10.5px] text-[#a9987d]">Boosts guard &amp; mercenary combat power across the valley</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={(state.retinueTier ?? 1) >= 3 || state.treasury < ((state.retinueTier ?? 1) * 55)}
+                  onClick={onUpgradeRetinue}
+                  className="px-2.5 py-1 text-[11px] bg-[#362b1c] hover:bg-[#463825] disabled:opacity-40 border border-[#7c6137] text-[#f5dfb1] rounded-sm cursor-pointer shrink-0"
+                >
+                  {(state.retinueTier ?? 1) >= 3 ? 'Maxed' : `Forge (${(state.retinueTier ?? 1) * 55}c)`}
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {(state.banditCamps ?? []).length === 0 ? (
+                  <p className="text-[11px] text-[#a9987d] bg-[#241e18] border border-[#3d3125] p-2.5 rounded-sm">
+                    All nearby bandit camps have been cleared from the shire.
+                  </p>
+                ) : (
+                  (state.banditCamps ?? []).map((camp) => (
+                    <div key={camp.id} className="p-2.5 bg-[#261d1b] border border-[#5a3531] rounded-sm flex items-center justify-between gap-2 tabular-nums">
+                      <div className="min-w-0">
+                        <div className="text-[#f4dcd8] font-medium flex items-center gap-1">
+                          <Swords className="w-3.5 h-3.5 text-[#e37b72]" />
+                          <span>{camp.name}</span>
+                        </div>
+                        <div className="text-[10.5px] text-[#c7a19c]">
+                          Strength {camp.strength} · Raid in {camp.daysUntilRaid}d · {camp.lootGold}c &amp; {camp.influenceReward} Inf
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={totalPower <= 0}
+                        onClick={() => onRaidBanditCamp(camp.id)}
+                        className="px-2.5 py-1 text-[11px] bg-[#662c27] hover:bg-[#7d3630] disabled:opacity-40 border border-[#a8554d] text-[#ffe1dd] rounded-sm cursor-pointer shrink-0"
+                      >
+                        Raid Camp
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
           </>
         )}
 
@@ -1034,6 +1406,51 @@ export function LedgerDrawer({
               </div>
             </section>
 
+            {/* Burgage Plots & Backyard Extensions */}
+            {state.buildings.some((b) => b.built && b.type === 'cottage') && (
+              <section className="space-y-2.5 pb-4 border-b border-[#3a2f23]">
+                <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
+                  Burgage Plots &amp; Backyard Extensions
+                </h3>
+                <p className="text-[11px] text-[#a9987d]">
+                  Outfit each Burgage Plot backyard with gardens, coops, goats, or artisan workshops.
+                </p>
+                <div className="divide-y divide-[#332a20]">
+                  {state.buildings
+                    .filter((b) => b.built && b.type === 'cottage')
+                    .map((b) => {
+                      const currentExt = b.burgageExtension ?? 'none';
+                      return (
+                        <div key={b.id} className="py-2 flex items-center justify-between gap-2 tabular-nums">
+                          <div className="min-w-0">
+                            <div className="text-[#f1e4c9] font-medium">
+                              {b.name} <span className="text-[11px] text-[#d6b877]">Lv.{b.level}</span>
+                            </div>
+                            <div className="text-[10.5px] text-[#a6957b]">
+                              {BURGAGE_EXTENSION_DEFS[currentExt].summary}
+                            </div>
+                          </div>
+                          <select
+                            value={currentExt}
+                            onChange={(e) => onInstallBurgageExt(b.id, e.target.value as BurgageExtension)}
+                            className="bg-[#29211a] border border-[#4d3f2f] rounded-sm px-1.5 py-1 text-[11px] text-[#ece0c5] focus:outline-none focus:border-[#d4a24c] shrink-0"
+                          >
+                            {(Object.keys(BURGAGE_EXTENSION_DEFS) as BurgageExtension[]).map((extKey) => {
+                              const def = BURGAGE_EXTENSION_DEFS[extKey];
+                              return (
+                                <option key={extKey} value={extKey}>
+                                  {def.label}{def.costWealth > 0 ? ` (${def.costWealth}w)` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      );
+                    })}
+                </div>
+              </section>
+            )}
+
             {/* Upgrade Built Town Buildings */}
             <section className="space-y-2.5">
               <h3 className="text-sm font-semibold text-[#f3e6cc]" style={{ fontFamily: 'var(--font-display)' }}>
@@ -1048,8 +1465,12 @@ export function LedgerDrawer({
                     const timberCost = Math.round((bp.costTimber || 14) * 0.65 * b.level);
                     const stoneCost = Math.round((bp.costStone || 12) * 0.65 * b.level);
                     const max = b.level >= 3;
+                    const needsChurch = b.type === 'cottage' && b.level === 1 && !fulfillment.hasChapel;
+                    const needsTavern = b.type === 'cottage' && b.level === 2 && !fulfillment.hasTavern;
                     const canUp =
                       !max &&
+                      !needsChurch &&
+                      !needsTavern &&
                       state.treasury >= goldCost &&
                       state.commodities.timber.stock >= timberCost &&
                       state.commodities.stone.stock >= stoneCost;
@@ -1061,7 +1482,11 @@ export function LedgerDrawer({
                           </div>
                           {!max && (
                             <div className="text-[10.5px] text-[#aa9a80]">
-                              {goldCost}c · {timberCost} Timber · {stoneCost} Stone (+output &amp; slots)
+                              {needsChurch
+                                ? 'Needs Village Chapel to reach Lv.2'
+                                : needsTavern
+                                  ? 'Needs Village Tavern to reach Lv.3'
+                                  : `${goldCost}c · ${timberCost} Timber · ${stoneCost} Stone (+output & slots)`}
                             </div>
                           )}
                         </div>

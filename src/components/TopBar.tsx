@@ -1,22 +1,26 @@
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Cloud,
   CloudLightning,
   CloudRain,
   CloudSnow,
   Coins,
+  Crown,
   FastForward,
+  Flame,
   HardDrive,
   Heart,
   Pause,
   Play,
   Save,
+  Shield,
   Sun,
+  ThumbsUp,
   Users,
   Volume2,
   VolumeX,
   Wheat,
-  AlertTriangle,
 } from 'lucide-react';
 import { CHARTER_RANKS } from '../game/data';
 import { getHousingCapacity, getLivingVillagers, getTotalFood, getVillageMorale } from '../game/simulation';
@@ -28,6 +32,7 @@ interface TopBarProps {
   user: User | null;
   onSetSpeed: (speed: 0 | 1 | 2 | 4) => void;
   onSkipSeason: () => void;
+  onToggleRally: () => void;
   onToggleMute: () => void;
   onSave: () => void;
   onOpenAccount: () => void;
@@ -48,6 +53,7 @@ export function TopBar({
   user,
   onSetSpeed,
   onSkipSeason,
+  onToggleRally,
   onToggleMute,
   onSave,
   onOpenAccount,
@@ -57,6 +63,10 @@ export function TopBar({
   const cap = getHousingCapacity(state);
   const food = getTotalFood(state);
   const morale = getVillageMorale(state);
+  const approval = Math.round(state.approval ?? 64);
+  const firewood = Math.round(state.commodities.firewood?.stock ?? 0);
+  const regionalWealth = Math.round(state.regionalWealth ?? 85);
+  const influence = Math.round(state.influence ?? 60);
   const rankName = CHARTER_RANKS[state.rankIndex]?.name ?? 'Hamlet';
   const totalDebt = state.loans.reduce((s, l) => s + l.remaining, 0);
 
@@ -92,8 +102,8 @@ export function TopBar({
       </div>
 
       {/* Center: Core Estate Readouts (unboxed, zero pills) */}
-      <div className="hidden lg:flex items-center gap-5 tabular-nums">
-        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Treasury Crowns">
+      <div className="hidden lg:flex items-center gap-4 tabular-nums">
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Lord's Treasury Crowns">
           <Coins className="w-3.5 h-3.5 text-[#d4a24c]" />
           <span className={state.treasury < 0 ? 'text-[#f0766d] font-semibold' : 'text-[#f5e3ba] font-medium'}>
             {Math.round(state.treasury)}c
@@ -103,21 +113,42 @@ export function TopBar({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Total Grain & Bread Food">
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Regional Wealth & Shire Influence">
+          <Crown className="w-3.5 h-3.5 text-[#c8b282]" />
+          <span className="text-[#e2d2b4]">
+            {regionalWealth}w · {influence} inf
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Total Grain, Bread, Meat & Berries">
           <Wheat className="w-3.5 h-3.5 text-[#b9a556]" />
           <span className={food < living * 2 ? 'text-[#f0766d] font-semibold' : 'text-[#e8d9bc]'}>
             {food}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Living Population / Housing Capacity">
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Firewood Fuel Reserve">
+          <Flame className="w-3.5 h-3.5 text-[#de8a4e]" />
+          <span className={firewood < 6 ? 'text-[#f0766d] font-semibold' : 'text-[#e8d9bc]'}>
+            {firewood}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Living Population / Burgage Housing Capacity">
           <Users className="w-3.5 h-3.5 text-[#9eb59c]" />
           <span className="text-[#e8d9bc]">
             {living}/{cap}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Average Village Morale">
+        <div className="flex items-center gap-1.5 whitespace-nowrap" title="Settlement Approval (>=50% attracts new families)">
+          <ThumbsUp className="w-3.5 h-3.5 text-[#87ba7c]" />
+          <span className={approval < 50 ? 'text-[#f08b6d] font-semibold' : 'text-[#bde0b4]'}>
+            {approval}%
+          </span>
+        </div>
+
+        <div className="hidden xl:flex items-center gap-1.5 whitespace-nowrap" title="Average Village Morale">
           <Heart className="w-3.5 h-3.5 text-[#cf7f73]" />
           <span className={morale < 45 ? 'text-[#f0766d] font-semibold' : 'text-[#e8d9bc]'}>
             {morale}%
@@ -153,6 +184,20 @@ export function TopBar({
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={onToggleRally}
+          title="Rally or Stand Down Town Militia"
+          className={`px-2.5 py-1.5 border rounded-sm transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+            state.militiaStance === 'rally'
+              ? 'bg-[#6e2d26] border-[#c46055] text-[#ffe1dc]'
+              : 'bg-[#282019] hover:bg-[#362c22] border-[#4f4030] text-[#e5d5b7]'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5 text-[#d4a24c]" />
+          <span className="hidden sm:inline">{state.militiaStance === 'rally' ? 'Rallied' : 'Rally'}</span>
+        </button>
 
         <button
           type="button"

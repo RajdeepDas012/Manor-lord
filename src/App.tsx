@@ -5,7 +5,7 @@
 
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Hammer, Landmark, ScrollText, UserPlus, Users } from 'lucide-react';
+import { Compass, Crown, Hammer, Landmark, ScrollText, UserPlus, Users } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { LedgerDrawer, LedgerTab } from './components/LedgerDrawer';
 import { StoryEventModal } from './components/StoryEventModal';
@@ -29,6 +29,8 @@ import {
   addMemory,
   assignJob,
   bankReserveAction,
+  buyLivestock,
+  claimInfluenceHonor,
   clearSavedGame,
   craftRecipe,
   createInitialState,
@@ -40,23 +42,43 @@ import {
   hireGuard,
   hostFestival,
   hydrateWorldState,
+  installBurgageExtension,
   loadSavedGame,
+  raidBanditCamp,
   recruitCandidate,
   refreshRecruitBoard,
   repayLoan,
   resolveStoryChoice,
   rushBuilding,
   saveGame,
+  setMilitiaStance,
   skipToNextSeason,
   summonCaravan,
   takeLoan,
+  taxRegionalWealth,
+  toggleManorPolicy,
   tradeCommodity,
   treatVillager,
+  unlockDevPerk,
+  unlockTradeRoute,
   updateNpcBrain,
   upgradeBuilding,
+  upgradeRetinueGear,
 } from './game/simulation';
 import { SpeechOverlayItem, VillageEngine3D } from './game/three/VillageEngine3D';
-import { BuildingType, CommodityId, JobId, StoryChoice, StoryEvent, TaxPolicy, WorldState } from './game/types';
+import {
+  BuildingType,
+  BurgageExtension,
+  CommodityId,
+  DevPerkId,
+  JobId,
+  MilitiaStance,
+  PolicyId,
+  StoryChoice,
+  StoryEvent,
+  TaxPolicy,
+  WorldState,
+} from './game/types';
 
 export default function App() {
   const worldRef = useRef<WorldState>(createInitialState());
@@ -333,6 +355,7 @@ export default function App() {
     { id: 'recruit', label: 'Recruit', icon: UserPlus },
     { id: 'town', label: 'Town & Craft', icon: Hammer },
     { id: 'economy', label: 'Economy', icon: Landmark },
+    { id: 'manor', label: 'Manor & Tech', icon: Crown },
     { id: 'dynasty', label: 'Dynasty', icon: ScrollText },
   ];
 
@@ -390,6 +413,12 @@ export default function App() {
               }}
               onSkipSeason={() => {
                 skipToNextSeason(st);
+                bumpUi();
+              }}
+              onToggleRally={() => {
+                const next: MilitiaStance = st.militiaStance === 'rally' ? 'work' : 'rally';
+                setMilitiaStance(st, next);
+                showToast(next === 'rally' ? 'Militia rallied at the town square!' : 'Militia stood down to patrol.');
                 bumpUi();
               }}
               onToggleMute={() => {
@@ -561,6 +590,64 @@ export default function App() {
                   onPetitionGenerated={(ev: StoryEvent) => {
                     st.activeEvent = ev;
                     st.speed = 0;
+                    bumpUi();
+                  }}
+                  onUnlockPerk={(perkId: DevPerkId) => {
+                    const res = unlockDevPerk(st, perkId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Development perk learned!');
+                    bumpUi();
+                  }}
+                  onTogglePolicy={(policyId: PolicyId) => {
+                    toggleManorPolicy(st, policyId);
+                    showToast('Manor policy updated.');
+                    bumpUi();
+                  }}
+                  onInstallBurgageExt={(bldId: string, ext: BurgageExtension) => {
+                    const res = installBurgageExtension(st, bldId, ext);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Burgage plot backyard extension updated!');
+                    bumpUi();
+                  }}
+                  onBuyLivestock={(kind) => {
+                    const res = buyLivestock(st, kind);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast(`Added ${kind} to the settlement herd.`);
+                    bumpUi();
+                  }}
+                  onUnlockTradeRoute={(routeId: string) => {
+                    const res = unlockTradeRoute(st, routeId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Permanent trade route chartered!');
+                    bumpUi();
+                  }}
+                  onTaxRegionalWealth={() => {
+                    const res = taxRegionalWealth(st);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Collected Manor Tithe into Treasury!');
+                    bumpUi();
+                  }}
+                  onSetMilitiaStance={(stance: MilitiaStance) => {
+                    setMilitiaStance(st, stance);
+                    showToast(`Militia stance set to ${stance}.`);
+                    bumpUi();
+                  }}
+                  onUpgradeRetinue={() => {
+                    const res = upgradeRetinueGear(st);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Retinue armor forged to next tier!');
+                    bumpUi();
+                  }}
+                  onRaidBanditCamp={(campId: string) => {
+                    const res = raidBanditCamp(st, campId);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Militia struck the bandit camp!');
+                    bumpUi();
+                  }}
+                  onClaimInfluence={() => {
+                    const res = claimInfluenceHonor(st);
+                    if (!res.ok && res.reason) showToast(res.reason);
+                    else showToast('Shire honor claimed!');
                     bumpUi();
                   }}
                 />

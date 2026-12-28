@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Building, Raider, Villager } from '../types';
+import { Building, BurgageExtension, Raider, Villager } from '../types';
 import { MaterialLibrary } from './textures';
 
 export interface VillagerRig {
@@ -92,9 +92,24 @@ export function buildVillagerRig(v: Villager, mats: MaterialLibrary): VillagerRi
   const eyeMat = new THREE.MeshStandardMaterial({ color: '#1b1714', roughness: 0.4 });
   const beltMat = new THREE.MeshStandardMaterial({ color: '#3b2618', roughness: 0.65 });
 
-  // Grounded selection ring (visible when selected)
+  // ---- Realistic 7.5-head medieval human proportions ----
+  const hash = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return (h >>> 0) / 4294967296;
+  };
+  const vSeed = hash(v.id);
+  const linenMat = new THREE.MeshStandardMaterial({ color: '#e6dcc8', roughness: 0.92 });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: '#4c321d', roughness: 0.78 });
+  const cloakMat = new THREE.MeshStandardMaterial({
+    color: v.job === 'Mercenary' ? '#2c221f' : v.job === 'Guard' ? '#4f241f' : '#3d4738',
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+  });
+
+  // Grounded subtle selection ring (visible when selected)
   const selectRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.62, 0.78, 28),
+    new THREE.RingGeometry(0.56, 0.7, 28),
     new THREE.MeshBasicMaterial({ color: 0xf4c45c, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
   );
   selectRing.rotation.x = -Math.PI / 2;
@@ -104,96 +119,118 @@ export function buildVillagerRig(v: Villager, mats: MaterialLibrary): VillagerRi
 
   // Subtle critical need orb (only visible when sick or starving)
   const statusOrb = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.18, 0),
+    new THREE.OctahedronGeometry(0.16, 0),
     new THREE.MeshStandardMaterial({ color: 0xd9483b, emissive: 0x8f1f18, emissiveIntensity: 0.6, roughness: 0.35 })
   );
-  statusOrb.position.y = 2.45;
+  statusOrb.position.y = 2.38;
   statusOrb.visible = false;
   group.add(statusOrb);
 
-  // Invisible simplified raycast proxy cylinder for crisp effortless clicking
+  // Invisible simplified raycast proxy cylinder for crisp clicking
   const hitProxy = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.55, 2.15, 8),
+    new THREE.CylinderGeometry(0.52, 0.52, 2.08, 8),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitProxy.position.y = 1.05;
+  hitProxy.position.y = 1.02;
   hitProxy.userData.villagerId = v.id;
   group.add(hitProxy);
 
-  // ---- Legs (hip pivot at y = 0.82) ----
+  // ---- Tapered Legs & Turned Leather Boots (hip pivot at y = 0.88) ----
   const makeLeg = (xOff: number): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(xOff, 0.82, 0);
-    const thigh = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.105, 0.44, 10), pantsMat));
+    leg.position.set(xOff, 0.88, 0);
+    const thigh = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.076, 0.45, 10), pantsMat));
     thigh.position.y = -0.22;
+    thigh.scale.set(0.98, 1, 1.06);
     leg.add(thigh);
-    const shin = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.34, 10), bootMat));
-    shin.position.y = -0.58;
-    leg.add(shin);
-    const boot = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.3), bootMat));
-    boot.position.set(0, -0.75, 0.055);
-    leg.add(boot);
+    const calf = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.056, 0.35, 10), bootMat));
+    calf.position.y = -0.60;
+    leg.add(calf);
+    const cuff = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.076, 0.06, 10), leatherMat));
+    cuff.position.y = -0.46;
+    leg.add(cuff);
+    const foot = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.095, 0.23), bootMat));
+    foot.position.set(0, -0.80, 0.055);
+    const toe = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 6), bootMat));
+    toe.position.set(0, -0.81, 0.16);
+    toe.scale.set(1.0, 0.78, 1.25);
+    leg.add(foot, toe);
     return leg;
   };
-  const leftLeg = makeLeg(-0.14);
-  const rightLeg = makeLeg(0.14);
+  const leftLeg = makeLeg(-0.115);
+  const rightLeg = makeLeg(0.115);
   body.add(leftLeg, rightLeg);
 
-  // ---- Pelvis / Skirt ----
-  if (v.sex === 'Female' && v.job !== 'Guard' && v.job !== 'Mercenary') {
-    const skirt = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.4, 0.62, 12), tunicMat));
-    skirt.position.y = 0.62;
+  // ---- Skirt / Flared Medieval Tunic Hem ----
+  const isDress = v.sex === 'Female' && v.job !== 'Guard' && v.job !== 'Mercenary';
+  if (isDress) {
+    const skirt = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.34, 0.68, 14), tunicMat));
+    skirt.position.y = 0.66;
+    skirt.scale.set(1.02, 1, 0.88);
     body.add(skirt);
+    // Crisp linen front apron
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.56, 0.03), linenMat);
+    apron.position.set(0, 0.70, 0.22);
+    apron.rotation.x = -0.14;
+    body.add(apron);
   } else {
-    const pelvis = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.2, 12), pantsMat));
-    pelvis.position.y = 0.86;
-    body.add(pelvis);
+    const hem = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.265, 0.34, 12), tunicMat));
+    hem.position.y = 0.82;
+    hem.scale.set(1.06, 1, 0.80);
+    body.add(hem);
   }
 
-  // ---- Torso / Tunic ----
-  const torso = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.62, 12), tunicMat));
-  torso.position.y = 1.18;
-  torso.scale.set(1.08, 1, 0.78);
+  // ---- Tapered Realistic Torso / Surcoat ----
+  const torso = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.19, 0.56, 12), tunicMat));
+  torso.position.y = 1.22;
+  torso.scale.set(1.12, 1, 0.74);
   body.add(torso);
 
-  // Shoulders collar
-  const shoulders = shadowOn(new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.36, 4, 10), tunicMat));
-  shoulders.rotation.z = Math.PI / 2;
-  shoulders.position.y = 1.44;
-  body.add(shoulders);
+  // Linen undertunic collar & shoulder mantle
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.165, 0.10, 12), linenMat);
+  collar.position.y = 1.50;
+  body.add(collar);
+  const mantle = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.265, 0.16, 12), v.job === 'Guard' ? mats.steel : cloakMat));
+  mantle.position.y = 1.44;
+  mantle.scale.set(1.12, 1, 0.78);
+  body.add(mantle);
 
-  // Leather belt & brass buckle
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.08, 12), beltMat);
-  belt.position.y = 0.94;
-  belt.scale.set(1.06, 1, 0.82);
-  body.add(belt);
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.05), mats.brass);
-  buckle.position.set(0, 0.94, 0.21);
-  body.add(buckle);
+  // Leather waist belt, brass buckle & hanging side pouch
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.212, 0.212, 0.065, 12), beltMat);
+  belt.position.y = 0.98;
+  belt.scale.set(1.12, 1, 0.79);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.072, 0.04), mats.brass);
+  buckle.position.set(0, 0.98, 0.175);
+  const pouch = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.13, 0.08), leatherMat));
+  pouch.position.set(-0.22, 0.88, 0.07);
+  body.add(belt, buckle, pouch);
 
-  // Apron for crafters
-  if (v.job === 'Blacksmith' || v.job === 'Baker' || v.job === 'Apothecary' || v.job === 'Weaver') {
-    const apronMat =
-      v.job === 'Blacksmith'
-        ? new THREE.MeshStandardMaterial({ color: '#452b1b', roughness: 0.88 })
-        : new THREE.MeshStandardMaterial({ color: '#ebe2d0', roughness: 0.9 });
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.56, 0.05), apronMat);
-    apron.position.set(0, 0.88, 0.21);
+  // Work aprons for crafters
+  if (v.job === 'Blacksmith' || v.job === 'Baker' || v.job === 'Apothecary' || v.job === 'Weaver' || v.job === 'Builder') {
+    const apronMat = v.job === 'Blacksmith' || v.job === 'Builder' ? leatherMat : linenMat;
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.56, 0.04), apronMat);
+    apron.position.set(0, 0.90, 0.185);
     body.add(apron);
   }
 
-  // ---- Arms (shoulder pivot at y = 1.42) ----
+  // ---- Slim Tapered Arms (shoulder pivot at y = 1.43) ----
   const makeArm = (side: -1 | 1): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.31, 1.42, 0);
-    const sleeve = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.36, 9), tunicMat));
+    arm.position.set(side * 0.275, 1.43, 0);
+    const cap = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 8), tunicMat));
+    arm.add(cap);
+    const sleeve = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.058, 0.34, 9), tunicMat));
     sleeve.position.y = -0.17;
     arm.add(sleeve);
-    const forearm = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.26, 9), skinMat));
-    forearm.position.y = -0.44;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 8), linenMat);
+    cuff.position.y = -0.34;
+    arm.add(cuff);
+    const forearm = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.046, 0.25, 9), skinMat));
+    forearm.position.y = -0.46;
     arm.add(forearm);
-    const hand = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.072, 8, 8), skinMat));
-    hand.position.y = -0.58;
+    const hand = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.054, 8, 7), skinMat));
+    hand.position.y = -0.60;
+    hand.scale.set(0.88, 1.15, 0.72);
     arm.add(hand);
     return arm;
   };
@@ -201,159 +238,213 @@ export function buildVillagerRig(v: Villager, mats: MaterialLibrary): VillagerRi
   const rightArm = makeArm(1);
   body.add(leftArm, rightArm);
 
-  // ---- Head & Sculpted Face ----
+  // ---- Realistic Head & Sculpted Features ----
   const head = new THREE.Group();
-  head.position.set(0, 1.56, 0);
+  head.position.set(0, 1.54, 0);
   body.add(head);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.14, 10), skinMat);
-  neck.position.y = 0.02;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.14, 10), skinMat);
+  neck.position.y = 0.03;
   head.add(neck);
 
-  const cranium = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.215, 14, 12), skinMat));
-  cranium.position.y = 0.23;
-  cranium.scale.set(0.95, 1.05, 0.98);
+  // Slightly smaller, oval cranium + tapered jaw/chin for adult realism
+  const cranium = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 12), skinMat));
+  cranium.position.y = 0.21;
+  cranium.scale.set(0.88, 1.06, 0.96);
   head.add(cranium);
 
-  // Nose bridge
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.1, 6), skinMat);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.075, 6), skinMat);
   nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 0.22, 0.215);
+  nose.position.set(0, 0.20, 0.168);
   head.add(nose);
 
-  // Eyes & ears
   for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), eyeMat);
-    eye.position.set(sx * 0.075, 0.26, 0.185);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 6, 6), eyeMat);
+    eye.position.set(sx * 0.056, 0.232, 0.148);
     head.add(eye);
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), skinMat);
-    ear.position.set(sx * 0.2, 0.23, 0);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.014, 0.016), hairMat);
+    brow.position.set(sx * 0.056, 0.256, 0.152);
+    head.add(brow);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), skinMat);
+    ear.position.set(sx * 0.152, 0.205, 0);
+    ear.scale.set(0.6, 1.0, 0.85);
     head.add(ear);
   }
 
-  // Hair cap
-  const hairCap = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.225, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat));
-  hairCap.position.set(0, 0.245, -0.015);
+  // Hair cap / braid / wimple / beard
+  const hairCap = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.184, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat));
+  hairCap.position.set(0, 0.222, -0.012);
+  hairCap.scale.set(0.90, 1.04, 0.98);
   head.add(hairCap);
+
   if (v.sex === 'Female') {
-    const bun = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), hairMat));
-    bun.position.set(0, 0.2, -0.2);
-    head.add(bun);
-  } else if (v.age >= 32 && Math.random() < 0.55) {
-    // Beard
-    const beard = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.14, 9, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), hairMat));
-    beard.position.set(0, 0.14, 0.09);
+    if (vSeed < 0.58 && v.job !== 'Guard' && v.job !== 'Mercenary') {
+      // Authentic medieval linen headcloth / wimple
+      const wimple = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.18, 12), linenMat));
+      wimple.position.set(0, 0.295, -0.01);
+      head.add(wimple);
+    } else {
+      const bun = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), hairMat));
+      bun.position.set(0, 0.18, -0.17);
+      head.add(bun);
+    }
+  } else if (v.age >= 28 && vSeed < 0.62) {
+    const beard = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.115, 9, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), hairMat));
+    beard.position.set(0, 0.125, 0.068);
+    beard.scale.set(0.92, 1.05, 0.85);
     head.add(beard);
   }
 
-  // ---- Role-Specific 3D Gear & Headgear ----
+  // ---- Role-Specific Authentic Medieval Gear & Headgear ----
   if (v.job === 'Guard') {
-    // Steel kettle helmet
-    const dome = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.steel));
-    dome.position.y = 0.28;
-    head.add(dome);
-    const brim = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.045, 14), mats.steel));
-    brim.position.y = 0.3;
-    head.add(brim);
-
-    // Kite shield on left arm
-    const shield = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.62, 0.06), mats.timber));
-    shield.position.set(-0.08, -0.42, 0.14);
-    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), mats.brass);
-    boss.position.set(-0.08, -0.42, 0.18);
-    leftArm.add(shield, boss);
-
-    // Iron-tipped spear in right arm
-    const shaft = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 2.35, 7), mats.darkTimber));
-    shaft.position.set(0.05, -0.1, 0.14);
-    const tip = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.26, 6), mats.steel));
-    tip.position.set(0.05, 1.15, 0.14);
+    // Mail aventail & kettle helm
+    const aventail = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.22, 0.14, 12), mats.iron);
+    aventail.position.y = 0.08;
+    head.add(aventail);
+    const dome = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.steel));
+    dome.position.y = 0.245;
+    const brim = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.036, 14), mats.steel));
+    brim.position.y = 0.258;
+    head.add(dome, brim);
+    // Painted wooden heater shield
+    const shield = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.54, 0.045), mats.bannerRed));
+    shield.position.set(-0.07, -0.44, 0.13);
+    const shieldRim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.56, 0.032), mats.iron);
+    shieldRim.position.set(-0.07, -0.44, 0.12);
+    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), mats.brass);
+    boss.position.set(-0.07, -0.44, 0.16);
+    leftArm.add(shieldRim, shield, boss);
+    // Ash spear with leaf blade
+    const shaft = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.35, 7), mats.darkTimber));
+    shaft.position.set(0.05, -0.05, 0.13);
+    const tip = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.28, 6), mats.steel));
+    tip.position.set(0.05, 1.2, 0.13);
     rightArm.add(shaft, tip);
   } else if (v.job === 'Mercenary') {
-    // Cloak mantle + steel pauldrons + halberd
-    const cloak = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 1.15, 10, 1, false, Math.PI * 0.6, Math.PI * 1.8), new THREE.MeshStandardMaterial({ color: '#2b201e', roughness: 0.9, side: THREE.DoubleSide })));
-    cloak.position.set(0, 0.92, -0.04);
+    // Full wool cloak + steel pauldrons + nasal helm + halberd
+    const cloak = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.38, 1.18, 10, 1, false, Math.PI * 0.58, Math.PI * 1.84), cloakMat));
+    cloak.position.set(0, 0.94, -0.04);
     body.add(cloak);
     for (const sx of [-1, 1]) {
-      const pdr = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mats.steel));
-      pdr.position.set(sx * 0.31, 1.48, 0);
+      const pdr = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), mats.steel));
+      pdr.position.set(sx * 0.27, 1.47, 0);
+      pdr.scale.set(1.15, 0.78, 1.0);
       body.add(pdr);
     }
-    const helm = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.26, 12), mats.iron));
-    helm.position.y = 0.31;
-    head.add(helm);
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.36), mats.bannerRed);
-    crest.position.set(0, 0.47, 0);
-    head.add(crest);
-
-    const pole = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 2.5, 7), mats.darkTimber));
-    pole.position.set(0.06, -0.05, 0.15);
-    const axe = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.32, 0.04), mats.steel));
-    axe.position.set(0.16, 1.0, 0.15);
-    rightArm.add(pole, axe);
+    const helm = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.21, 0.24, 12), mats.iron));
+    helm.position.y = 0.27;
+    const nasal = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.14, 0.04), mats.steel);
+    nasal.position.set(0, 0.20, 0.195);
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.12, 0.30), mats.bannerRed);
+    crest.position.set(0, 0.42, 0);
+    head.add(helm, nasal, crest);
+    const pole = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.45, 7), mats.darkTimber));
+    pole.position.set(0.06, -0.02, 0.14);
+    const axe = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.30, 0.032), mats.steel));
+    axe.position.set(0.15, 0.98, 0.14);
+    const spike = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.26, 5), mats.steel));
+    spike.position.set(0.06, 1.32, 0.14);
+    rightArm.add(pole, axe, spike);
   } else if (v.job === 'Farmer') {
-    const hatMat = new THREE.MeshStandardMaterial({ color: '#cfa95b', roughness: 0.92 });
-    const brim = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.04, 14), hatMat));
-    brim.position.y = 0.39;
-    const top = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.18, 12), hatMat));
-    top.position.y = 0.48;
-    head.add(brim, top);
-    const handle = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1.7, 6), mats.timber));
-    handle.position.set(0.04, -0.22, 0.12);
-    rightArm.add(handle);
+    const hatMat = new THREE.MeshStandardMaterial({ color: '#c4a157', roughness: 0.94 });
+    const brim = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.032, 14), hatMat));
+    brim.position.y = 0.335;
+    const crown = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.17, 0.15, 12), hatMat));
+    crown.position.y = 0.41;
+    head.add(brim, crown);
+    // Wooden pitchfork / hoe
+    const handle = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.75, 6), mats.timber));
+    handle.position.set(0.04, -0.18, 0.12);
+    const headBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.04), mats.iron);
+    headBar.position.set(0.04, 0.72, 0.12);
+    rightArm.add(handle, headBar);
   } else if (v.job === 'Baker') {
-    const cap = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mats.clothCream));
-    cap.position.y = 0.42;
-    cap.scale.set(1, 0.65, 1);
+    const cap = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.165, 10, 8), linenMat));
+    cap.position.y = 0.36;
+    cap.scale.set(1.05, 0.62, 1.05);
     head.add(cap);
   } else if (v.job === 'Blacksmith') {
-    const hHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 6), mats.timber);
+    const hHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 6), mats.timber);
     hHandle.rotation.x = Math.PI / 2;
-    hHandle.position.set(0, -0.58, 0.22);
-    const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.22), mats.iron);
-    hHead.position.set(0, -0.58, 0.48);
+    hHandle.position.set(0, -0.58, 0.18);
+    const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, 0.20), mats.iron);
+    hHead.position.set(0, -0.58, 0.42);
     rightArm.add(hHandle, hHead);
   } else if (v.job === 'Scholar') {
-    const book = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.07), mats.bannerRed);
-    book.position.set(0.08, -0.52, 0.14);
+    const hood = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.20, 0.22, 10), new THREE.MeshStandardMaterial({ color: '#3b3248', roughness: 0.9 })));
+    hood.position.set(0, 0.30, -0.02);
+    head.add(hood);
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.26, 0.06), mats.bannerRed);
+    book.position.set(0.07, -0.50, 0.13);
     leftArm.add(book);
   } else if (v.job === 'Builder') {
-    // Carpenter leather tool pouch & oak mallet
-    const apron = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.34), new THREE.MeshStandardMaterial({ color: '#6c492b', roughness: 0.85 })));
-    apron.position.set(0, 1.0, 0.04);
-    body.add(apron);
-    const cap = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.24, 0.14, 10), new THREE.MeshStandardMaterial({ color: '#9c6e3b', roughness: 0.88 })));
+    const cap = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.195, 0.12, 10), new THREE.MeshStandardMaterial({ color: '#7a5934', roughness: 0.9 })));
+    cap.position.y = 0.295;
+    head.add(cap);
+    const mHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.60, 6), mats.timber);
+    mHandle.rotation.x = Math.PI / 2;
+    mHandle.position.set(0, -0.56, 0.18);
+    const mHead = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.24, 8), mats.darkTimber);
+    mHead.rotation.z = Math.PI / 2;
+    mHead.position.set(0, -0.56, 0.42);
+    rightArm.add(mHandle, mHead);
+  } else if (v.job === 'Hunter') {
+    const hood = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.22, 10), new THREE.MeshStandardMaterial({ color: '#334d34', roughness: 0.9 })));
+    hood.position.set(0, 0.3, -0.02);
+    head.add(hood);
+    const quiver = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.45, 7), leatherMat));
+    quiver.position.set(0.12, 1.25, -0.2);
+    quiver.rotation.z = -0.35;
+    body.add(quiver);
+    const bow = shadowOn(new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.02, 6, 12, Math.PI), mats.timber));
+    bow.rotation.y = Math.PI / 2;
+    bow.rotation.z = -Math.PI / 2;
+    bow.position.set(-0.04, -0.45, 0.14);
+    leftArm.add(bow);
+  } else if (v.job === 'Forager') {
+    const basket = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.22, 8), mats.hay));
+    basket.position.set(0.04, -0.58, 0.12);
+    const berryTop = new THREE.Mesh(new THREE.SphereGeometry(0.12, 7, 6), mats.bannerRed);
+    berryTop.scale.set(1, 0.55, 1);
+    berryTop.position.set(0.04, -0.48, 0.12);
+    leftArm.add(basket, berryTop);
+  } else if (v.job === 'OxHandler') {
+    const hat = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.29, 0.09, 12), leatherMat));
+    hat.position.y = 0.33;
+    head.add(hat);
+    const goad = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 1.9, 6), mats.timber));
+    goad.position.set(0.04, -0.15, 0.12);
+    rightArm.add(goad);
+  } else if (v.job === 'Fisher') {
+    const cap = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.27, 0.14, 10), new THREE.MeshStandardMaterial({ color: '#2b434d', roughness: 0.82 })));
     cap.position.y = 0.31;
     head.add(cap);
-    const mHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 6), mats.timber);
-    mHandle.rotation.x = Math.PI / 2;
-    mHandle.position.set(0, -0.56, 0.2);
-    const mHead = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.26, 8), mats.darkTimber);
-    mHead.rotation.z = Math.PI / 2;
-    mHead.position.set(0, -0.56, 0.46);
-    rightArm.add(mHandle, mHead);
-  } else if (v.job === 'Fisher') {
-    // Waxed river cap & curved fishing rod with line
-    const cap = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.16, 10), new THREE.MeshStandardMaterial({ color: '#2b4754', roughness: 0.78 })));
-    cap.position.y = 0.34;
-    head.add(cap);
-    const rod = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.028, 2.3, 6), mats.timber));
+    // Woven wicker creel basket at hip
+    const creel = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 0.24, 8), mats.hay));
+    creel.position.set(0.26, 0.92, 0.02);
+    body.add(creel);
+    const rod = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.024, 2.25, 6), mats.timber));
     rod.position.set(0.05, 0.25, 0.72);
     rod.rotation.x = 0.92;
-    const line = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.35, 4), mats.clothCream);
-    line.position.set(0.05, 0.28, 1.58);
+    const line = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 1.32, 4), linenMat);
+    line.position.set(0.05, 0.28, 1.56);
     rightArm.add(rod, line);
+  } else if (v.sex === 'Male' && vSeed < 0.45) {
+    // Simple medieval wool coif / felt chaperone hat for townsmen
+    const hat = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.10, 10), new THREE.MeshStandardMaterial({ color: '#4d4135', roughness: 0.92 })));
+    hat.position.y = 0.33;
+    head.add(hat);
   }
 
   // Elder walking cane
   if (v.lifeStage === 'Elder' && v.job !== 'Guard' && v.job !== 'Mercenary') {
-    const cane = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.018, 1.05, 6), mats.darkTimber));
+    const cane = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.016, 1.05, 6), mats.darkTimber));
     cane.position.set(0.04, -0.45, 0.12);
     rightArm.add(cane);
   }
 
   // Life-stage scale
-  const s = v.lifeStage === 'Child' ? 0.62 : v.lifeStage === 'Youth' ? 0.86 : v.lifeStage === 'Elder' ? 0.94 : 1;
+  const s = v.lifeStage === 'Child' ? 0.62 : v.lifeStage === 'Youth' ? 0.87 : v.lifeStage === 'Elder' ? 0.94 : 1;
   body.scale.setScalar(s);
   if (v.lifeStage === 'Elder') {
     body.rotation.x = 0.1;
@@ -496,31 +587,204 @@ function addPitchedRoof(
   mats: MaterialLibrary,
   roofSnowMeshes: THREE.Mesh[]
 ) {
+  // Steep authentic medieval gable profile (~50 deg Manor Lords pitch)
+  const over = 0.42;
   const shape = new THREE.Shape();
-  shape.moveTo(-w / 2 - 0.35, 0);
+  shape.moveTo(-w / 2 - over, 0);
   shape.lineTo(0, h);
-  shape.lineTo(w / 2 + 0.35, 0);
+  shape.lineTo(w / 2 + over, 0);
   shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: d + 0.7, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 1 });
+  const depth = d + 0.76;
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 1 });
   geo.center();
   const roof = shadowOn(new THREE.Mesh(geo, mat));
   roof.position.y = yBase + h * 0.48;
   parent.add(roof);
 
-  // Timber ridge beam cap
-  const ridge = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, d + 0.85), mats.darkTimber));
+  // Thick protruding dark oak ridge pole cap
+  const ridge = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, depth + 0.22), mats.darkTimber));
   ridge.position.y = yBase + h * 0.96;
   parent.add(ridge);
 
+  // Gable bargeboards along front & rear roof edges + attic loft vent holes
+  const slopeLen = Math.hypot(w / 2 + over + 0.06, h + 0.08);
+  const slopeAng = Math.atan2(h, w / 2 + over);
+  for (const zSign of [-1, 1]) {
+    const gz = zSign * (depth / 2 + 0.04);
+    for (const xSign of [-1, 1]) {
+      const barge = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, 0.14), mats.darkTimber));
+      barge.position.set(xSign * (w / 4 + over * 0.5), yBase + h * 0.48, gz);
+      barge.rotation.z = -xSign * slopeAng;
+      parent.add(barge);
+    }
+    // Recessed dark attic loft vent
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.08), new THREE.MeshStandardMaterial({ color: 0x16120e, roughness: 1 }));
+    vent.position.set(0, yBase + h * 0.56, gz);
+    parent.add(vent);
+  }
+
+  // Exposed dark oak eaves rafter tails along left & right walls
+  const rafterCount = Math.max(3, Math.floor(depth / 1.15));
+  for (let i = 0; i < rafterCount; i++) {
+    const rz = -depth / 2 + 0.45 + (i / (rafterCount - 1)) * (depth - 0.9);
+    for (const sx of [-1, 1]) {
+      const rft = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.11), mats.darkTimber);
+      rft.position.set(sx * (w / 2 + 0.28), yBase + 0.04, rz);
+      parent.add(rft);
+    }
+  }
+
   // Optional snow overlay cap for Winter
-  const snowGeo = new THREE.ExtrudeGeometry(shape, { depth: d + 0.65, bevelEnabled: false });
+  const snowGeo = new THREE.ExtrudeGeometry(shape, { depth: depth - 0.06, bevelEnabled: false });
   snowGeo.center();
   const snowCap = new THREE.Mesh(snowGeo, mats.snowCap);
-  snowCap.position.y = yBase + h * 0.56;
-  snowCap.scale.set(1.01, 0.35, 1.0);
+  snowCap.position.y = yBase + h * 0.57;
+  snowCap.scale.set(1.01, 0.34, 1.0);
   snowCap.visible = false;
   parent.add(snowCap);
   roofSnowMeshes.push(snowCap);
+}
+
+// 3D protruding dark oak corner posts & girdle beams (crisp fachwerk shadow relief)
+function addTimberFrame(parent: THREE.Group, w: number, d: number, h: number, yBase: number, mats: MaterialLibrary) {
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const post = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.18, h + 0.08, 0.18), mats.darkTimber));
+      post.position.set(sx * (w / 2 + 0.02), yBase + h / 2, sz * (d / 2 + 0.02));
+      parent.add(post);
+    }
+  }
+  const midY = yBase + h * 0.52;
+  for (const y of [yBase + 0.06, midY, yBase + h - 0.04]) {
+    const beamX1 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.14, 0.15), mats.darkTimber);
+    beamX1.position.set(0, y, d / 2 + 0.03);
+    const beamX2 = beamX1.clone();
+    beamX2.position.z = -d / 2 - 0.03;
+    const beamZ1 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, d + 0.18), mats.darkTimber);
+    beamZ1.position.set(w / 2 + 0.03, y, 0);
+    const beamZ2 = beamZ1.clone();
+    beamZ2.position.x = -w / 2 - 0.03;
+    parent.add(beamX1, beamX2, beamZ1, beamZ2);
+  }
+}
+
+// Fenced burgage backyard vegetable plot & Manor Lords backyard extensions
+function addBurgageGarden(
+  parent: THREE.Group,
+  w: number,
+  d: number,
+  seed: number,
+  mats: MaterialLibrary,
+  ext: BurgageExtension = 'none'
+) {
+  const garden = new THREE.Group();
+  const plotW = w + 1.0;
+  const plotD = 4.2;
+  const gz = -(d / 2 + plotD / 2 + 0.35);
+  garden.position.set(0, 0, gz);
+
+  // Split-rail rustic timber backyard fence
+  const addRail = (x1: number, z1: number, x2: number, z2: number) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const ang = Math.atan2(z2 - z1, x2 - x1);
+    const f = new THREE.Group();
+    f.position.set((x1 + x2) / 2, 0, (z1 + z2) / 2);
+    f.rotation.y = -ang;
+    const r1 = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.06), mats.timber);
+    r1.position.y = 0.62;
+    const r2 = r1.clone();
+    r2.position.y = 0.32;
+    f.add(r1, r2);
+    const pCount = Math.max(2, Math.floor(len / 1.5) + 1);
+    for (let i = 0; i < pCount; i++) {
+      const px = -len / 2 + (i / (pCount - 1)) * len;
+      const p = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), mats.darkTimber));
+      p.position.set(px, 0.4, 0);
+      f.add(p);
+    }
+    garden.add(f);
+  };
+  const hw = plotW / 2;
+  const hd = plotD / 2;
+  addRail(-hw, hd, -hw, -hd);
+  addRail(hw, hd, hw, -hd);
+  addRail(-hw, -hd, hw, -hd);
+
+  if (ext === 'chickens') {
+    const coop = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.15, 1.15), mats.timber));
+    coop.position.set(-hw + 1.1, 0.58, -hd + 0.8);
+    const coopRoof = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 1.4), mats.mossyThatch));
+    coopRoof.position.set(-hw + 1.1, 1.24, -hd + 0.8);
+    coopRoof.rotation.x = 0.25;
+    garden.add(coop, coopRoof);
+    const henCols = [0xf2ece1, 0xb86f3c, 0xe8d9be];
+    for (let i = 0; i < 3; i++) {
+      const hm = new THREE.MeshStandardMaterial({ color: henCols[i], roughness: 0.85 });
+      const hen = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.16, 7, 6), hm));
+      hen.scale.set(1.2, 0.85, 0.9);
+      hen.position.set(-0.2 + i * 0.85, 0.2, (i % 2) * 0.65 - 0.1);
+      garden.add(hen);
+    }
+  } else if (ext === 'goats') {
+    const goatShed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.25, 1.25), mats.timber));
+    goatShed.position.set(hw - 1.15, 0.62, -hd + 0.85);
+    const gRoof = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.16, 1.5), mats.woodShingle));
+    gRoof.position.set(hw - 1.15, 1.32, -hd + 0.85);
+    gRoof.rotation.x = 0.22;
+    garden.add(goatShed, gRoof);
+    const goatMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.92 });
+    for (const gx of [-1.2, 0.15]) {
+      const gBody = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.26), goatMat));
+      gBody.position.set(gx, 0.38, 0.25);
+      const gHead = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.18), goatMat));
+      gHead.position.set(gx + 0.32, 0.56, 0.25);
+      garden.add(gBody, gHead);
+    }
+  } else if (ext === 'cobbler') {
+    const shed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.55, 1.65), mats.tudorWall));
+    shed.position.set(0, 0.78, -0.35);
+    const roof = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.18, 1.95), mats.woodShingle));
+    roof.position.set(0, 1.62, -0.35);
+    const bench = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 0.55), mats.darkTimber));
+    bench.position.set(-1.3, 0.28, 0.6);
+    garden.add(shed, roof, bench);
+  } else if (ext === 'brewer') {
+    const shed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.6, 1.7), mats.timber));
+    shed.position.set(-0.4, 0.8, -0.3);
+    const roof = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 2.0), mats.woodShingle));
+    roof.position.set(-0.4, 1.66, -0.3);
+    garden.add(shed, roof);
+    addBarrel(garden, 1.35, 0.05, 0.2, mats);
+    addBarrel(garden, 1.35, 0.05, -0.7, mats);
+  } else {
+    // Dark furrowed vegetable loam patch
+    const soil = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(plotW - 0.5, 0.14, plotD - 0.6), mats.soil), false, true);
+    soil.position.y = 0.05;
+    garden.add(soil);
+    const cropA = new THREE.MeshStandardMaterial({ color: 0x4b6c30, roughness: 0.92 });
+    const cropB = new THREE.MeshStandardMaterial({ color: 0x627c38, roughness: 0.9 });
+    const rows = 3;
+    const cols = 5;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = -((plotW - 1.5) / 2) + (c / (cols - 1)) * (plotW - 1.5) + Math.sin(seed + r * 3 + c) * 0.08;
+        const cz = -((plotD - 1.6) / 2) + (r / (rows - 1)) * (plotD - 1.6);
+        const leaf = shadowOn(new THREE.Mesh(new THREE.DodecahedronGeometry(0.22 + ((r + c) % 2) * 0.05, 0), (r + c) % 2 === 0 ? cropA : cropB), false, true);
+        leaf.position.set(cx, 0.22, cz);
+        leaf.scale.set(1.2, 0.62, 1.15);
+        garden.add(leaf);
+      }
+    }
+    if (seed > 0.32 || ext === 'vegetables') {
+      const shed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.35, 1.1), mats.timber));
+      shed.position.set(hw - 0.95, 0.68, -hd + 0.72);
+      const shedRoof = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.14, 1.4), mats.mossyThatch));
+      shedRoof.position.set(hw - 0.95, 1.46, -hd + 0.72);
+      shedRoof.rotation.x = 0.24;
+      garden.add(shed, shedRoof);
+    }
+  }
+  parent.add(garden);
 }
 
 function addWindow(parent: THREE.Group, x: number, y: number, z: number, rotY: number, mats: MaterialLibrary, w = 0.75, h = 0.88) {
@@ -820,7 +1084,8 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const upper = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(10.2, 2.8, 6.8), mats.tudorWall));
     upper.position.set(0, 5.2, -0.2);
     group.add(upper);
-    addPitchedRoof(group, 10.6, 7.2, 2.9, 6.6, mats.slate, mats, roofSnowMeshes);
+    addTimberFrame(group, 10.2, 6.8, 2.8, 3.8, mats);
+    addPitchedRoof(group, 10.6, 7.2, 3.6, 6.6, mats.woodShingle, mats, roofSnowMeshes);
 
     // Tall central Clock Tower with rotating brass hands & gilded spire
     const tower = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.8, 3.2), mats.stone));
@@ -902,7 +1167,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const hut = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 3.6), mats.timber));
     hut.position.set(0.9, 1.75, -0.2);
     group.add(hut);
-    addPitchedRoof(group, 4.2, 4.0, 1.75, 3.0, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 4.2, 4.0, 2.35, 3.0, mats.mossyThatch, mats, roofSnowMeshes);
     const door = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.65, 0.16), mats.darkTimber);
     door.position.set(0.9, 1.38, 1.64);
     group.add(door);
@@ -993,7 +1258,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const barn = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.75, 3.1), new THREE.MeshStandardMaterial({ color: '#7d392c', roughness: 0.86 })));
     barn.position.set(-1.5, 1.48, -2.6);
     group.add(barn);
-    addPitchedRoof(group, 5.6, 3.5, 1.85, 2.86, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 5.6, 3.5, 2.45, 2.86, mats.woodShingle, mats, roofSnowMeshes);
     const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.0, 0.16), mats.darkTimber);
     barnDoor.position.set(-1.5, 1.12, -1.0);
     const doorX1 = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.1, 0.08), mats.timber);
@@ -1007,7 +1272,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     // Stacked hay bales & grain silo beside barn
     const silo = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.1, 3.6, 10), mats.timber));
     silo.position.set(2.35, 1.9, -2.7);
-    const siloCap = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.22, 1.35, 10), mats.terracotta));
+    const siloCap = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.22, 1.48, 10), mats.woodShingle));
     siloCap.position.set(2.35, 4.35, -2.7);
     group.add(silo, siloCap);
     const bale1 = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.9, 10), mats.hay));
@@ -1197,7 +1462,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const gallery = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.3, 3.8), mats.darkTimber));
     gallery.position.y = 6.1;
     group.add(gallery);
-    const cone = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(3.05, 2.4, 4), mats.terracotta));
+    const cone = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(3.05, 2.85, 4), mats.woodShingle));
     cone.rotation.y = Math.PI / 4;
     cone.position.y = 7.9;
     group.add(cone);
@@ -1224,7 +1489,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
         group.add(post);
       }
     }
-    addPitchedRoof(group, 7.2, 4.8, 1.75, 2.9, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 7.2, 4.8, 2.35, 2.9, mats.mossyThatch, mats, roofSnowMeshes);
     // Rich merchant stalls with awnings & colorful produce baskets
     const stallMat = [mats.bannerRed, mats.clothSage];
     const goodsCols = [[0xd4453a, 0xe8b63a, 0x6ea64b], [0x507ea8, 0xc76a3b, 0xded3b8]];
@@ -1296,7 +1561,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const body = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.5, 3.4), mats.timber));
     body.position.set(-0.7, 1.5, -0.2);
     group.add(body);
-    addPitchedRoof(group, 4.6, 3.8, 1.6, 2.75, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 4.6, 3.8, 2.15, 2.75, mats.mossyThatch, mats, roofSnowMeshes);
     const logMat = new THREE.MeshStandardMaterial({ color: '#6b4728', roughness: 0.9 });
     for (let row = 0; row < 3; row++) {
       for (let i = 0; i < 3 - row; i++) {
@@ -1359,7 +1624,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const tower = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(1.42, 2.05, 6.2, 10), mats.plaster));
     tower.position.y = 4.05;
     group.add(tower);
-    const cap = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.15, 10), mats.thatch));
+    const cap = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.45, 10), mats.mossyThatch));
     cap.position.y = 8.15;
     group.add(cap);
     rotor = new THREE.Group();
@@ -1398,7 +1663,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const shed = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.5, 3.6), mats.timber));
     shed.position.set(-0.9, 1.5, -0.3);
     group.add(shed);
-    addPitchedRoof(group, 4.9, 4.0, 1.55, 2.75, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 4.9, 4.0, 2.15, 2.75, mats.woodShingle, mats, roofSnowMeshes);
     for (let i = 0; i < 4; i++) {
       const beam = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.28), mats.timber));
       beam.position.set(1.9, 0.4 + i * 0.24, 0.4 + (i % 2) * 0.35);
@@ -1430,7 +1695,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const body = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.1, 3.6), mats.timber));
     body.position.y = 2.6;
     group.add(body);
-    addPitchedRoof(group, 5.7, 4.1, 2.1, 4.15, mats.thatch, mats, roofSnowMeshes);
+    addPitchedRoof(group, 5.7, 4.1, 2.85, 4.15, mats.mossyThatch, mats, roofSnowMeshes);
     const chute = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 1.3), mats.darkTimber));
     chute.position.set(0, 1.4, 2.15);
     chute.rotation.x = 0.32;
@@ -1448,10 +1713,11 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const lower = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.0, 2.8, 5.4), mats.stone));
     lower.position.y = 1.85;
     group.add(lower);
-    const upper = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.45, 5.9), mats.tudorWall));
+    const upper = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.45, 5.9), mats.tudorOchre));
     upper.position.y = 4.35;
     group.add(upper);
-    addPitchedRoof(group, 8.9, 6.2, 2.8, 5.55, mats.slate, mats, roofSnowMeshes);
+    addTimberFrame(group, 8.5, 5.9, 2.45, 3.12, mats);
+    addPitchedRoof(group, 8.9, 6.2, 3.4, 5.55, mats.woodShingle, mats, roofSnowMeshes);
     const turret = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.4, 2.2), mats.stone));
     turret.position.set(0, 7.6, 0);
     const spire = shadowOn(new THREE.Mesh(new THREE.ConeGeometry(1.65, 2.3, 4), mats.slate));
@@ -1487,7 +1753,7 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const hall = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.1, 4.8), mats.stone));
     hall.position.y = 1.95;
     group.add(hall);
-    addPitchedRoof(group, 7.2, 5.2, 2.15, 3.5, mats.terracotta, mats, roofSnowMeshes);
+    addPitchedRoof(group, 7.2, 5.2, 2.95, 3.5, mats.woodShingle, mats, roofSnowMeshes);
     for (const sx of [-2.0, 2.0]) {
       const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.1, 10), mats.bannerRed);
       sh.rotation.x = Math.PI / 2;
@@ -1515,21 +1781,161 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     return finalizeBuildableRig({ group, smokeOrigin, banner, roofSnowMeshes, levelDecor }, 7.6, 5.6, 4.4, mats);
   }
 
-  // Standard Tudor half-timbered buildings: Cottage, Bakery, Tavern, Apothecary, Bank, Weaver
+  // ---- MANOR LORDS SPECIALTY RESOURCE & LOGISTICS BUILDINGS ----
+  if (b.type === 'hunting_camp') {
+    const pad = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.3, 4.6), mats.soil), false, true);
+    pad.position.y = 0.06;
+    group.add(pad);
+    const tent = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 2.8), mats.timber));
+    tent.position.set(-0.6, 1.15, -0.4);
+    group.add(tent);
+    addPitchedRoof(group, 3.8, 3.2, 2.1, 2.2, mats.mossyThatch, mats, roofSnowMeshes);
+    // Leather hide drying rack + hanging venison beam
+    for (const rx of [1.6, 2.5]) {
+      const p = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.8, 6), mats.darkTimber));
+      p.position.set(rx, 0.9, 0.4);
+      group.add(p);
+    }
+    const bar = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.08), mats.darkTimber));
+    bar.position.set(2.05, 1.75, 0.4);
+    const pelt = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.05), new THREE.MeshStandardMaterial({ color: 0x7c4f2d, roughness: 0.9 }));
+    pelt.position.set(2.05, 1.2, 0.42);
+    const target = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.14, 12), mats.hay));
+    target.rotation.x = Math.PI / 2;
+    target.position.set(-1.8, 1.0, 1.65);
+    group.add(bar, pelt, target);
+    addHangingLantern(group, -0.6, 1.85, 1.05, 0, mats);
+    const levelDecor = addUpgradeDecor(group, 3.8, 3.2, 2.3, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes, levelDecor }, 5.6, 4.6, 3.4, mats);
+  }
+
+  if (b.type === 'forager_hut') {
+    const cabin = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.4, 3.4), mats.timber));
+    cabin.position.y = 1.3;
+    group.add(cabin);
+    addPitchedRoof(group, 4.4, 3.8, 2.4, 2.5, mats.mossyThatch, mats, roofSnowMeshes);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.65, 0.16), mats.darkTimber);
+    door.position.set(0, 1.0, 1.74);
+    group.add(door);
+    addFlowerBox(group, -1.2, 0.6, 1.9, 0, mats);
+    addFlowerBox(group, 1.2, 0.6, 1.9, 0, mats);
+    // Berry crates outside door
+    const crate = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.65), mats.timber));
+    crate.position.set(1.5, 0.32, 1.2);
+    const berries = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 6), mats.bannerRed);
+    berries.scale.set(1.2, 0.6, 1.1);
+    berries.position.set(1.5, 0.64, 1.2);
+    group.add(crate, berries);
+    smokeOrigin = addChimney(group, -1.2, 2.5, -1.0, 2.0, mats);
+    const levelDecor = addUpgradeDecor(group, 4.0, 3.4, 2.5, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes, levelDecor }, 5.0, 4.4, 3.4, mats);
+  }
+
+  if (b.type === 'hitching_post') {
+    const floor = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.28, 4.0), mats.cobble), false, true);
+    floor.position.y = 0.06;
+    group.add(floor);
+    const shelter = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 2.4), mats.timber));
+    shelter.position.set(-0.6, 1.15, -0.5);
+    group.add(shelter);
+    addPitchedRoof(group, 3.8, 2.8, 1.7, 2.2, mats.mossyThatch, mats, roofSnowMeshes);
+    // Ox hitching tie rail & water trough
+    for (const px of [-0.5, 1.8]) {
+      const p = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.15, 6), mats.darkTimber));
+      p.position.set(px, 0.6, 1.25);
+      group.add(p);
+    }
+    const rail = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.1, 0.1), mats.darkTimber));
+    rail.position.set(0.65, 1.02, 1.25);
+    const trough = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.45, 0.65), mats.darkTimber));
+    trough.position.set(1.6, 0.35, -0.5);
+    group.add(rail, trough);
+    const levelDecor = addUpgradeDecor(group, 3.8, 2.8, 2.3, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes, levelDecor }, 5.2, 4.0, 3.2, mats);
+  }
+
+  if (b.type === 'sheep_pasture') {
+    const barn = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.3, 3.0), mats.timber));
+    barn.position.set(-1.6, 1.2, -1.3);
+    group.add(barn);
+    addPitchedRoof(group, 4.4, 3.4, 2.1, 2.35, mats.mossyThatch, mats, roofSnowMeshes);
+    // Large split-rail meadow pen
+    const pen = new THREE.Group();
+    const mkRail = (x1: number, z1: number, x2: number, z2: number) => {
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      const ang = Math.atan2(z2 - z1, x2 - x1);
+      const f = new THREE.Group();
+      f.position.set((x1 + x2) / 2, 0.1, (z1 + z2) / 2);
+      f.rotation.y = -ang;
+      const r1 = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.07), mats.timber));
+      r1.position.y = 0.68;
+      const r2 = r1.clone();
+      r2.position.y = 0.34;
+      f.add(r1, r2);
+      pen.add(f);
+    };
+    mkRail(-3.8, -0.1, 3.8, -0.1);
+    mkRail(3.8, -0.1, 3.8, 3.2);
+    mkRail(-3.8, 3.2, 3.8, 3.2);
+    mkRail(-3.8, -0.1, -3.8, 3.2);
+    group.add(pen);
+    const bale = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.9, 8), mats.hay));
+    bale.rotation.z = Math.PI / 2;
+    bale.position.set(1.8, 0.5, -1.4);
+    group.add(bale);
+    const levelDecor = addUpgradeDecor(group, 4.0, 3.0, 2.4, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes, levelDecor }, 7.8, 6.2, 3.4, mats);
+  }
+
+  if (b.type === 'trading_post') {
+    const plinth = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.8, 5.4), mats.darkStone));
+    plinth.position.y = 0.0;
+    group.add(plinth);
+    const main = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.1, 4.2), mats.tudorOchre));
+    main.position.y = 1.95;
+    group.add(main);
+    addTimberFrame(group, 6.8, 4.2, 3.1, 0.4, mats);
+    addPitchedRoof(group, 7.2, 4.6, 3.1, 3.5, mats.woodShingle, mats, roofSnowMeshes);
+    // Loading dock awning & cargo crates
+    const awning = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 1.8), mats.bannerRed));
+    awning.position.set(0, 2.35, 2.75);
+    awning.rotation.x = 0.25;
+    const dock = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.35, 1.6), mats.timber));
+    dock.position.set(0, 0.45, 2.8);
+    group.add(awning, dock);
+    addBarrel(group, -2.2, 0.62, 2.85, mats);
+    addBarrel(group, 2.2, 0.62, 2.85, mats);
+    addShopSign(group, -2.6, 2.55, 2.2, 0, 0x8f6228, mats);
+    addHangingLantern(group, 1.3, 2.35, 2.15, 0, mats);
+    smokeOrigin = addChimney(group, 2.2, 3.5, -1.2, 2.2, mats);
+    const levelDecor = addUpgradeDecor(group, 6.8, 4.2, 3.5, mats);
+    return finalizeBuildableRig({ group, smokeOrigin, roofSnowMeshes, levelDecor }, 7.8, 5.4, 4.2, mats);
+  }
+
+  // Standard Tudor half-timbered / Manor Lords burgage buildings: Cottage, Bakery, Tavern, Apothecary, Bank, Weaver
+  const houseHash = Math.abs(Math.sin(b.x * 12.9898 + b.y * 78.233) * 43758.5453) % 1;
   const w = b.type === 'tavern' ? 6.2 : b.type === 'bank' ? 5.8 : 4.8;
-  const d = b.type === 'tavern' ? 4.8 : 4.0;
-  const h = b.type === 'tavern' || b.type === 'bank' ? 3.5 : 2.65;
-  const wallMat = b.type === 'bank' ? mats.stone : mats.tudorWall;
+  const d = b.type === 'tavern' ? 4.8 : 4.2;
+  const isUpgradedBurgage = b.type === 'cottage' && b.level >= 2;
+  const h = b.type === 'tavern' || b.type === 'bank' ? 3.5 : isUpgradedBurgage ? 4.15 : 2.75;
+  const wallMat =
+    b.type === 'bank'
+      ? mats.stone
+      : b.type === 'tavern' || b.type === 'bakery' || (b.type === 'cottage' && houseHash > 0.45)
+        ? mats.tudorOchre
+        : mats.tudorWall;
   const roofMat =
     b.type === 'tavern' || b.type === 'bakery'
-      ? mats.terracotta
+      ? mats.woodShingle
       : b.type === 'apothecary'
         ? mats.apothecaryRoof
         : b.type === 'weaver'
           ? mats.weaverRoof
           : b.type === 'bank'
             ? mats.slate
-            : mats.thatch;
+            : houseHash > 0.48 || isUpgradedBurgage
+              ? mats.woodShingle
+              : mats.mossyThatch;
 
   const plinth = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 1.1, d + 0.35), mats.darkStone));
   plinth.position.y = -0.15;
@@ -1538,11 +1944,15 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
   const mainBox = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat));
   mainBox.position.y = 0.4 + h / 2;
   group.add(mainBox);
+  if (b.type !== 'bank') {
+    addTimberFrame(group, w, d, h, 0.4, mats);
+  }
 
   if (b.type === 'tavern') {
-    const jetty = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 1.75, d + 0.6), mats.tudorWall));
+    const jetty = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(w + 0.55, 1.75, d + 0.55), mats.tudorWall));
     jetty.position.y = 0.4 + h * 0.72;
     group.add(jetty);
+    addTimberFrame(group, w + 0.55, d + 0.55, 1.75, 0.4 + h * 0.72 - 0.875, mats);
     addBarrel(group, w * 0.42, 0.38, d * 0.62, mats);
     addBarrel(group, w * 0.25, 0.38, d * 0.65, mats);
     addShopSign(group, -w * 0.42, 2.55, d / 2 + 0.3, 0, 0x7d3a24, mats);
@@ -1550,9 +1960,23 @@ export function buildBuildingMesh(b: Building, mats: MaterialLibrary): BuildingR
     const tbl = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.65, 0.72), mats.timber));
     tbl.position.set(-w * 0.28, 0.72, d * 0.74);
     group.add(tbl);
+  } else if (isUpgradedBurgage) {
+    // Manor Lords Lv.2+ cantilevered upper half-timbered Burgage story
+    const jetty = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 1.65, d + 0.45), mats.tudorWall));
+    jetty.position.y = 0.4 + h * 0.72;
+    group.add(jetty);
+    addTimberFrame(group, w + 0.45, d + 0.45, 1.65, 0.4 + h * 0.72 - 0.825, mats);
+    addWindow(group, -w * 0.28, 3.25, d / 2 + 0.25, 0, mats, 0.68, 0.82);
+    addWindow(group, w * 0.28, 3.25, d / 2 + 0.25, 0, mats, 0.68, 0.82);
   }
 
-  addPitchedRoof(group, w + 0.45, d + 0.45, b.type === 'tavern' ? 2.45 : 2.15, 0.4 + h, roofMat, mats, roofSnowMeshes);
+  // Steep authentic 50-degree medieval roof pitch!
+  const roofH = b.type === 'tavern' ? 3.5 : b.type === 'bank' ? 2.8 : 3.05;
+  addPitchedRoof(group, w + 0.45, d + 0.45, roofH, 0.4 + h, roofMat, mats, roofSnowMeshes);
+
+  if (b.type === 'cottage') {
+    addBurgageGarden(group, w, d, houseHash, mats, b.burgageExtension ?? 'none');
+  }
 
   if (b.type === 'bakery') {
     const oven = shadowOn(new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.65), mats.brick));
@@ -1668,5 +2092,57 @@ export function buildCaravanWagon(mats: MaterialLibrary): THREE.Group {
   sack.scale.set(1.15, 0.75, 0.95);
   sack.position.set(-0.4, 0.3, 1.75);
   g.add(bench, lantern, pole, flag, crate, sack);
+  return g;
+}
+
+// =========================================================================
+// MANOR LORDS LIVESTOCK (Draft Oxen & Wool Sheep)
+// =========================================================================
+export function buildOxMesh(mats: MaterialLibrary): THREE.Group {
+  const g = new THREE.Group();
+  const hide = new THREE.MeshStandardMaterial({ color: 0x5c3c27, roughness: 0.88 });
+  const hornMat = new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.55 });
+  const body = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.82, 0.74), hide));
+  body.position.y = 0.82;
+  const shoulder = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.88, 0.78), hide));
+  shoulder.position.set(0.45, 0.88, 0);
+  const head = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.42), hide));
+  head.position.set(0.88, 0.92, 0);
+  const yoke = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.95), mats.darkTimber));
+  yoke.position.set(0.56, 1.32, 0);
+  for (const sz of [-0.2, 0.2]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 6), hornMat);
+    horn.rotation.x = sz > 0 ? 0.55 : -0.55;
+    horn.position.set(0.92, 1.22, sz * 1.15);
+    g.add(horn);
+  }
+  for (const lx of [-0.48, 0.48]) {
+    for (const lz of [-0.22, 0.22]) {
+      const leg = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.075, 0.56, 7), hide));
+      leg.position.set(lx, 0.28, lz);
+      g.add(leg);
+    }
+  }
+  g.add(body, shoulder, head, yoke);
+  return g;
+}
+
+export function buildSheepMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const fleece = new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.96 });
+  const faceMat = new THREE.MeshStandardMaterial({ color: 0x352c25, roughness: 0.88 });
+  const wool = shadowOn(new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 1), fleece));
+  wool.scale.set(1.25, 0.92, 0.88);
+  wool.position.y = 0.52;
+  const head = shadowOn(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.22), faceMat));
+  head.position.set(0.58, 0.62, 0);
+  for (const lx of [-0.24, 0.24]) {
+    for (const lz of [-0.14, 0.14]) {
+      const leg = shadowOn(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.34, 6), faceMat));
+      leg.position.set(lx, 0.17, lz);
+      g.add(leg);
+    }
+  }
+  g.add(wool, head);
   return g;
 }

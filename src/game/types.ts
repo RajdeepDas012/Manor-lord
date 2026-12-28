@@ -18,6 +18,9 @@ export type JobId =
   | 'Farmer'
   | 'Fisher'
   | 'Woodcutter'
+  | 'Hunter'
+  | 'Forager'
+  | 'OxHandler'
   | 'Miner'
   | 'Baker'
   | 'Blacksmith'
@@ -36,6 +39,11 @@ export type BuildingType =
   | 'cottage'
   | 'farm'
   | 'fishing_hut'
+  | 'hunting_camp'
+  | 'forager_hut'
+  | 'hitching_post'
+  | 'sheep_pasture'
+  | 'trading_post'
   | 'timber_mill'
   | 'quarry'
   | 'bakery'
@@ -57,15 +65,61 @@ export type CommodityId =
   | 'grain'
   | 'bread'
   | 'fish'
+  | 'meat'
+  | 'berries'
   | 'timber'
+  | 'firewood'
   | 'stone'
   | 'iron'
   | 'wool'
+  | 'leather'
   | 'cloth'
   | 'ale'
   | 'herbs';
 
 export type FarmStage = 'plowing' | 'seeding' | 'growing' | 'ripening' | 'harvesting' | 'fallow';
+
+export type BurgageExtension = 'none' | 'vegetables' | 'chickens' | 'goats' | 'cobbler' | 'brewer';
+
+export type DevPerkId =
+  | 'heavy_plow'
+  | 'fertilization'
+  | 'orchardry'
+  | 'trapping'
+  | 'charcoal_burning'
+  | 'forest_management'
+  | 'trade_logistics'
+  | 'better_deals'
+  | 'guild_charter'
+  | 'armorers'
+  | 'burgh_tithes'
+  | 'deep_mining';
+
+export type DevBranch = 'Farming' | 'Forestry' | 'Trade' | 'Manor';
+
+export type PolicyId = 'strict_fasting' | 'hunting_grounds' | 'guild_exemption' | 'ale_subsidy';
+
+export type MilitiaStance = 'work' | 'rally' | 'patrol';
+
+export interface TradeRouteState {
+  id: string;
+  town: string;
+  commodity: CommodityId;
+  mode: 'export' | 'import';
+  unlocked: boolean;
+  unlockCost: number;
+  unitPrice: number;
+  dailyVolume: number;
+}
+
+export interface BanditCamp {
+  id: string;
+  name: string;
+  strength: number;
+  lootGold: number;
+  influenceReward: number;
+  daysUntilRaid: number;
+}
 
 export interface NpcTradeOffer {
   id: string;
@@ -266,6 +320,7 @@ export interface Building {
   cropGrowth?: number; // 0-1 for farms
   farmStage?: FarmStage;
   farmCycleTimer?: number;
+  burgageExtension?: BurgageExtension;
 }
 
 export interface BuildPlot {
@@ -459,6 +514,24 @@ export interface WorldState {
   recruits?: RecruitCandidate[];
   recruitRefreshCost?: number;
   travellingMerchant?: TravellingMerchant;
+
+  // Manor Lords PC mechanics
+  approval?: number; // 0..100 (>=50 attracts immigrant families)
+  regionalWealth?: number; // settlement market wealth distinct from Lord's treasury
+  influence?: number; // church tithe & victory influence for claiming shire honors
+  settlementLevel?: number; // 1..6 settlement growth tier
+  devPoints?: number; // unspent development tree points
+  unlockedPerks?: DevPerkId[];
+  policies?: PolicyId[];
+  livestock?: {
+    oxen: number;
+    sheep: number;
+    horses: number;
+  };
+  militiaStance?: MilitiaStance;
+  retinueTier?: number; // 1..3 manor guard armor & arms
+  tradeRoutes?: TradeRouteState[];
+  banditCamps?: BanditCamp[];
 }
 
 export interface JobDef {

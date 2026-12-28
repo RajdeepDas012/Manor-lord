@@ -8,7 +8,9 @@ import {
   buildBuildingMesh,
   buildCaravanWagon,
   BuildingRig,
+  buildOxMesh,
   buildRaiderRig,
+  buildSheepMesh,
   buildVillagerRig,
   RaiderRig,
   VillagerRig,
@@ -87,8 +89,10 @@ export class VillageEngine3D {
   private waterMesh!: THREE.Mesh;
   private pineCanopy!: THREE.InstancedMesh;
   private oakCanopy!: THREE.InstancedMesh;
-  private oakPositions: THREE.Vector3[] = [];
-  private pinePositions: THREE.Vector3[] = [];
+  private undergrowthMesh!: THREE.InstancedMesh;
+  private oakCardMeta: { treeIdx: number; shade: number }[] = [];
+  private pineCardMeta: { treeIdx: number; shade: number }[] = [];
+  private undergrowthSeeds: number[] = [];
 
   private villagerRigs = new Map<string, VillagerRig>();
   private raiderRigs = new Map<string, RaiderRig>();
@@ -96,6 +100,9 @@ export class VillageEngine3D {
   private plotMarkers = new Map<string, THREE.Mesh>();
   private gravesGroup = new THREE.Group();
   private renderedGraveCount = 0;
+  private livestockGroup = new THREE.Group();
+  private oxMeshes: THREE.Group[] = [];
+  private sheepMeshes: THREE.Group[] = [];
 
   // Smoke & weather particles
   private smokeGroup = new THREE.Group();
@@ -153,8 +160,8 @@ export class VillageEngine3D {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcbd8df);
-    this.fog = new THREE.FogExp2(0xcbd8df, 0.0056);
+    this.scene.background = new THREE.Color(0xbad0e0);
+    this.fog = new THREE.FogExp2(0xbad0e0, 0.0044);
     this.scene.fog = this.fog;
 
     // Mandatory Studio RoomEnvironment for crisp PBR metallic sheen
@@ -216,6 +223,19 @@ export class VillageEngine3D {
     this.scene.add(this.gravesGroup);
     this.scene.add(this.smokeGroup);
     this.scene.add(this.debrisGroup);
+    for (let i = 0; i < 4; i++) {
+      const ox = buildOxMesh(this.mats);
+      ox.visible = false;
+      this.livestockGroup.add(ox);
+      this.oxMeshes.push(ox);
+    }
+    for (let i = 0; i < 8; i++) {
+      const sheep = buildSheepMesh();
+      sheep.visible = false;
+      this.livestockGroup.add(sheep);
+      this.sheepMeshes.push(sheep);
+    }
+    this.scene.add(this.livestockGroup);
 
     // Travelling Merchant covered caravan wagon parked beside the square road
     this.caravanGroup = buildCaravanWagon(this.mats);
@@ -261,12 +281,13 @@ export class VillageEngine3D {
     const pos = this.terrainMesh.geometry.attributes.position;
     const colAttr = this.terrainMesh.geometry.attributes.color as THREE.BufferAttribute;
 
-    const grassA = new THREE.Color(season === 'Winter' ? 0xdbe3e8 : season === 'Autumn' ? 0x7b7843 : season === 'Summer' ? 0x5c7f3c : 0x598240);
-    const grassB = new THREE.Color(season === 'Winter' ? 0xc2cdd4 : season === 'Autumn' ? 0x676234 : season === 'Summer' ? 0x4b6a31 : 0x486e33);
-    const roadCol = new THREE.Color(season === 'Winter' ? 0x8f8a82 : 0xa59273);
-    const cobbleCol = new THREE.Color(season === 'Winter' ? 0xadb0b2 : 0x9e937f);
-    const sandCol = new THREE.Color(season === 'Winter' ? 0xced7de : 0x8e8264);
-    const hillRock = new THREE.Color(season === 'Winter' ? 0xc5cfd6 : 0x6b725e);
+    // Natural grounded European meadow palette (Manor Lords reference tones)
+    const grassA = new THREE.Color(season === 'Winter' ? 0xd8e0e6 : season === 'Autumn' ? 0x7a703e : season === 'Summer' ? 0x617539 : 0x657b3c);
+    const grassB = new THREE.Color(season === 'Winter' ? 0xc0cad2 : season === 'Autumn' ? 0x60582f : season === 'Summer' ? 0x4b5c2d : 0x4d612e);
+    const roadCol = new THREE.Color(season === 'Winter' ? 0x8b867e : 0x8e795e);
+    const cobbleCol = new THREE.Color(season === 'Winter' ? 0xaab0b3 : 0x998e7a);
+    const sandCol = new THREE.Color(season === 'Winter' ? 0xcbd4db : 0x73674e);
+    const hillRock = new THREE.Color(season === 'Winter' ? 0xc0cbd2 : 0x566148);
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -559,9 +580,16 @@ export class VillageEngine3D {
   }
 
   private buildForests() {
-    // Seeded deterministic natural woodland ring around the valley (keeps playable zone clear!)
-    const pineTransforms: THREE.Matrix4[] = [];
-    const oakTransforms: THREE.Matrix4[] = [];
+    // Seeded deterministic natural woodland, dense jungle undergrowth & unbroken horizon forest ridge
+    const oakTrunkMatrices: THREE.Matrix4[] = [];
+    const branchMatrices: THREE.Matrix4[] = [];
+    const pineTrunkMatrices: THREE.Matrix4[] = [];
+    const oakCardMatrices: THREE.Matrix4[] = [];
+    const pineCardMatrices: THREE.Matrix4[] = [];
+    const logMatrices: THREE.Matrix4[] = [];
+    this.oakCardMeta = [];
+    this.pineCardMeta = [];
+    this.undergrowthSeeds = [];
 
     const rand = (seed: number) => {
       const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
@@ -569,117 +597,256 @@ export class VillageEngine3D {
     };
 
     const st = this.worldRef.current;
-    const isClearOfVillage = (wx: number, wz: number): boolean => {
-      // River
-      if (Math.abs(wx - riverCenterX(wz)) < RIVER_HALF_WIDTH + 3.4) return false;
-      // Roads
-      if (Math.abs(wz - (BRIDGE_Z + Math.sin(wx * 0.045) * 0.85)) < 4.5 && Math.abs(wx) < 55) return false;
-      // Square
-      if (Math.hypot(wx - 8.5, wz - 2.0) < 12) return false;
-      // Existing buildings
+    const isClearOfVillage = (wx: number, wz: number, extraPad = 0): boolean => {
+      if (Math.abs(wx - riverCenterX(wz)) < RIVER_HALF_WIDTH + 2.8 + extraPad) return false;
+      if (Math.abs(wz - (BRIDGE_Z + Math.sin(wx * 0.045) * 0.85)) < 4.5 + extraPad && Math.abs(wx) < 58) return false;
+      if (Math.hypot(wx - 8.5, wz - 2.0) < 12.2 + extraPad) return false;
       for (const b of st.buildings) {
         const bp = simToWorld(b.x, b.y);
-        if (Math.hypot(wx - bp.x, wz - bp.z) < 9.5) return false;
+        if (Math.hypot(wx - bp.x, wz - bp.z) < 9.8 + extraPad) return false;
       }
-      // Build plots
       for (const p of st.plots) {
         const pp = simToWorld(p.x, p.y);
-        if (Math.hypot(wx - pp.x, wz - pp.z) < 7.2) return false;
+        if (Math.hypot(wx - pp.x, wz - pp.z) < 7.2 + extraPad) return false;
       }
       return true;
     };
 
-    for (let i = 0; i < 210; i++) {
-      const ang = rand(i * 3.1) * Math.PI * 2;
-      const rad = 24 + rand(i * 7.7) * 76;
-      const wx = Math.cos(ang) * rad * 1.15;
-      const wz = Math.sin(ang) * rad * 0.86;
-      if (!isClearOfVillage(wx, wz)) continue;
+    // Helper: add 1 broadleaf oak/beech (tapered bark trunk + angled limb forks + 5 overlapping leaf cards)
+    const oakSpots: { x: number; z: number; sc: number }[] = [];
+    const pineSpots: { x: number; z: number; sc: number }[] = [];
+
+    const placeTree = (wx: number, wz: number, scale: number, seed: number, forcePine?: boolean) => {
       const wy = groundHeightAt(wx, wz);
-      const scale = 0.82 + rand(i * 11.3) * 0.65;
-      _euler.set(0, rand(i * 5.2) * Math.PI * 2, 0);
-      _quat.setFromEuler(_euler);
-      _v3.set(wx, wy, wz);
-      _v3B.setScalar(scale);
-      _mat4.compose(_v3, _quat, _v3B);
-      if (i % 2 === 0) {
-        pineTransforms.push(_mat4.clone());
-        this.pinePositions.push(_v3.clone());
+      const yaw = rand(seed * 5.2) * Math.PI * 2;
+      const tiltX = (rand(seed * 1.9) - 0.5) * 0.08;
+      const tiltZ = (rand(seed * 2.7) - 0.5) * 0.08;
+      const isPine = forcePine !== undefined ? forcePine : rand(seed * 8.1) < 0.46;
+
+      if (isPine) {
+        const tIdx = pineSpots.length;
+        pineSpots.push({ x: wx, z: wz, sc: scale });
+        _euler.set(tiltX, yaw, tiltZ);
+        _quat.setFromEuler(_euler);
+        _v3.set(wx, wy - 0.1, wz);
+        _v3B.set(scale * 0.9, scale * 1.38, scale * 0.9);
+        _mat4.compose(_v3, _quat, _v3B);
+        pineTrunkMatrices.push(_mat4.clone());
+
+        // 4 stacked flared notched alpha-tested pine bough tiers
+        const tiers = 4;
+        for (let t = 0; t < tiers; t++) {
+          const frac = t / (tiers - 1);
+          const tierY = wy + (2.3 + frac * 4.5) * scale;
+          const tierSc = (2.65 - frac * 1.25) * scale;
+          for (let p = 0; p < 2; p++) {
+            _euler.set(0.18 - frac * 0.08, yaw + t * 0.85 + p * (Math.PI / 2), 0);
+            _quat.setFromEuler(_euler);
+            _v3.set(wx, tierY, wz);
+            _v3B.set(tierSc, tierSc * 0.78, tierSc);
+            _mat4.compose(_v3, _quat, _v3B);
+            pineCardMatrices.push(_mat4.clone());
+            this.pineCardMeta.push({ treeIdx: tIdx, shade: 0.78 + frac * 0.28 + (rand(seed + t + p) - 0.5) * 0.1 });
+          }
+        }
       } else {
-        oakTransforms.push(_mat4.clone());
-        this.oakPositions.push(_v3.clone());
+        const tIdx = oakSpots.length;
+        oakSpots.push({ x: wx, z: wz, sc: scale });
+        _euler.set(tiltX, yaw, tiltZ);
+        _quat.setFromEuler(_euler);
+        _v3.set(wx, wy - 0.1, wz);
+        _v3B.set(scale, scale, scale);
+        _mat4.compose(_v3, _quat, _v3B);
+        oakTrunkMatrices.push(_mat4.clone());
+
+        // 2–3 angled oak branch limbs radiating from upper trunk
+        const limbs = 2 + (tIdx % 2);
+        for (let l = 0; l < limbs; l++) {
+          const lAng = yaw + (l / limbs) * Math.PI * 2 + rand(seed + l) * 0.5;
+          _euler.set(0.62, lAng, 0);
+          _quat.setFromEuler(_euler);
+          _v3.set(wx + Math.sin(lAng) * 0.35 * scale, wy + 2.85 * scale, wz + Math.cos(lAng) * 0.35 * scale);
+          _v3B.set(scale * 0.6, scale * 0.85, scale * 0.6);
+          _mat4.compose(_v3, _quat, _v3B);
+          branchMatrices.push(_mat4.clone());
+        }
+
+        // 5 overlapping tilted alpha-tested broadleaf cluster cards forming an airy natural crown
+        const cardOffsets: [number, number, number, number, number, number][] = [
+          [0, 4.95, 0, 0.25, yaw + 0.1, 1.18],
+          [0.95, 4.25, 0.45, 0.52, yaw + 1.15, 0.96],
+          [-0.95, 4.15, -0.35, -0.46, yaw + 2.25, 0.98],
+          [0.35, 3.95, -0.92, 0.48, yaw + 3.45, 0.92],
+          [-0.35, 4.65, 0.88, -0.32, yaw + 4.7, 1.02],
+        ];
+        for (let c = 0; c < cardOffsets.length; c++) {
+          const [ox, oy, oz, rx, ry, cSc] = cardOffsets[c];
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const cx = wx + (ox * cosY - oz * sinY) * scale;
+          const cz = wz + (ox * sinY + oz * cosY) * scale;
+          const cy = wy + oy * scale;
+          _euler.set(rx + (rand(seed + c * 3) - 0.5) * 0.22, ry, (rand(seed + c * 7) - 0.5) * 0.35);
+          _quat.setFromEuler(_euler);
+          _v3.set(cx, cy, cz);
+          const finalSc = scale * cSc * (1.85 + rand(seed + c) * 0.35);
+          _v3B.set(finalSc, finalSc * 0.92, finalSc);
+          _mat4.compose(_v3, _quat, _v3B);
+          oakCardMatrices.push(_mat4.clone());
+          this.oakCardMeta.push({ treeIdx: tIdx, shade: 0.72 + (oy - 3.9) * 0.28 + (rand(seed + c * 2) - 0.5) * 0.12 });
+        }
       }
+    };
+
+    // 1. Midground valley woodland & jungle groves
+    for (let i = 0; i < 225; i++) {
+      const ang = rand(i * 3.1) * Math.PI * 2;
+      const rad = 22 + rand(i * 7.7) * 58;
+      const wx = Math.cos(ang) * rad * 1.18;
+      const wz = Math.sin(ang) * rad * 0.88;
+      if (!isClearOfVillage(wx, wz)) continue;
+      const scale = 0.85 + rand(i * 11.3) * 0.72;
+      placeTree(wx, wz, scale, i + 1);
     }
 
-    // Shared trunk instanced mesh
-    const allPos = [...pineTransforms, ...oakTransforms];
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.9, 7);
-    trunkGeo.translate(0, 1.45, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3320, roughness: 0.94 });
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, allPos.length);
+    // 2. Dense unbroken outer forested ridge framing the horizon (Manor Lords skyline!)
+    for (let i = 0; i < 145; i++) {
+      const ang = (i / 145) * Math.PI * 2 + (rand(i * 17.3) - 0.5) * 0.04;
+      const rad = 82 + rand(i * 9.9) * 34;
+      const wx = Math.cos(ang) * rad * 1.14;
+      const wz = Math.sin(ang) * rad * 0.92;
+      if (Math.abs(wx - riverCenterX(wz)) < RIVER_HALF_WIDTH + 3.0) continue;
+      const scale = 1.25 + rand(i * 5.7) * 0.95;
+      placeTree(wx, wz, scale, 400 + i, i % 3 === 0);
+    }
+
+    // Bark-textured tapered trunks (oaks + pines)
+    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.34, 3.85, 7);
+    trunkGeo.translate(0, 1.9, 0);
+    const allTrunks = [...oakTrunkMatrices, ...pineTrunkMatrices];
+    const trunks = new THREE.InstancedMesh(trunkGeo, this.mats.bark, allTrunks.length);
     trunks.castShadow = !this.isSoftwareGl;
     trunks.receiveShadow = true;
-    allPos.forEach((m, idx) => trunks.setMatrixAt(idx, m));
+    allTrunks.forEach((m, idx) => trunks.setMatrixAt(idx, m));
     trunks.instanceMatrix.needsUpdate = true;
     trunks.computeBoundingSphere();
     this.scene.add(trunks);
 
-    // Multi-tiered stylized pine canopy geometry
-    const pineGeo = new THREE.ConeGeometry(2.15, 5.2, 8);
-    pineGeo.translate(0, 4.3, 0);
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-    this.pineCanopy = new THREE.InstancedMesh(pineGeo, pineMat, pineTransforms.length);
-    this.pineCanopy.castShadow = !this.isSoftwareGl;
-    this.pineCanopy.receiveShadow = true;
-    pineTransforms.forEach((m, idx) => {
-      this.pineCanopy.setMatrixAt(idx, m);
-      this.pineCanopy.setColorAt(idx, _color.setHex(0x2d5336).offsetHSL(0, 0, (rand(idx) - 0.5) * 0.08));
-    });
-    this.pineCanopy.instanceMatrix.needsUpdate = true;
-    if (this.pineCanopy.instanceColor) this.pineCanopy.instanceColor.needsUpdate = true;
-    this.pineCanopy.computeBoundingSphere();
-    this.scene.add(this.pineCanopy);
+    // Secondary oak branches
+    if (branchMatrices.length > 0) {
+      const limbGeo = new THREE.CylinderGeometry(0.06, 0.14, 1.9, 5);
+      limbGeo.translate(0, 0.95, 0);
+      const limbs = new THREE.InstancedMesh(limbGeo, this.mats.bark, branchMatrices.length);
+      limbs.castShadow = !this.isSoftwareGl;
+      limbs.receiveShadow = true;
+      branchMatrices.forEach((m, idx) => limbs.setMatrixAt(idx, m));
+      limbs.instanceMatrix.needsUpdate = true;
+      limbs.computeBoundingSphere();
+      this.scene.add(limbs);
+    }
 
-    // Layered broad oak canopy
-    const oakGeo = new THREE.DodecahedronGeometry(2.35, 1);
-    oakGeo.scale(1.08, 0.85, 1.0);
-    oakGeo.translate(0, 4.1, 0);
-    const oakMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
-    this.oakCanopy = new THREE.InstancedMesh(oakGeo, oakMat, oakTransforms.length);
+    // Alpha-tested double-sided broadleaf canopy cards (1 draw call for entire oak forest!)
+    const oakCardGeo = new THREE.PlaneGeometry(1.9, 1.75);
+    this.oakCanopy = new THREE.InstancedMesh(oakCardGeo, this.mats.leafCluster, oakCardMatrices.length);
     this.oakCanopy.castShadow = !this.isSoftwareGl;
     this.oakCanopy.receiveShadow = true;
-    oakTransforms.forEach((m, idx) => {
-      this.oakCanopy.setMatrixAt(idx, m);
-      this.oakCanopy.setColorAt(idx, _color.setHex(0x4b7738).offsetHSL((rand(idx) - 0.5) * 0.04, 0, (rand(idx * 2) - 0.5) * 0.08));
-    });
+    oakCardMatrices.forEach((m, idx) => this.oakCanopy.setMatrixAt(idx, m));
     this.oakCanopy.instanceMatrix.needsUpdate = true;
-    if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
     this.oakCanopy.computeBoundingSphere();
     this.scene.add(this.oakCanopy);
 
-    // Instanced valley boulders & meadow shrubs for richer terrain detail
+    // Alpha-tested double-sided conifer pine bough tiers (1 draw call for all pines!)
+    const pineCardGeo = new THREE.PlaneGeometry(1.8, 1.8);
+    pineCardGeo.rotateX(-Math.PI / 2);
+    this.pineCanopy = new THREE.InstancedMesh(pineCardGeo, this.mats.pineBough, pineCardMatrices.length);
+    this.pineCanopy.castShadow = !this.isSoftwareGl;
+    this.pineCanopy.receiveShadow = true;
+    pineCardMatrices.forEach((m, idx) => this.pineCanopy.setMatrixAt(idx, m));
+    this.pineCanopy.instanceMatrix.needsUpdate = true;
+    this.pineCanopy.computeBoundingSphere();
+    this.scene.add(this.pineCanopy);
+
+    // 3. Dense Jungle / Woodland Undergrowth Layer (crossed fern/bramble/tall-grass tufts)
+    const underMatrices: THREE.Matrix4[] = [];
+    const addTuft = (wx: number, wz: number, sc: number, seed: number) => {
+      const wy = groundHeightAt(wx, wz);
+      const yaw = rand(seed * 4.3) * Math.PI * 2;
+      for (let p = 0; p < 2; p++) {
+        _euler.set(0, yaw + p * (Math.PI / 2), 0);
+        _quat.setFromEuler(_euler);
+        _v3.set(wx, wy + sc * 0.42, wz);
+        _v3B.set(sc * 1.15, sc * 0.92, sc * 1.15);
+        _mat4.compose(_v3, _quat, _v3B);
+        underMatrices.push(_mat4.clone());
+        this.undergrowthSeeds.push(seed);
+      }
+    };
+
+    // Undergrowth clustered around oak & pine roots
+    oakSpots.forEach((t, i) => {
+      if (i % 2 !== 0) return;
+      for (let k = 0; k < 2; k++) {
+        const a = rand(i * 11 + k * 7) * Math.PI * 2;
+        const r = 1.0 + rand(i * 3 + k * 13) * 2.4;
+        addTuft(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.95 + rand(i + k) * 0.75, i * 10 + k);
+      }
+    });
+    // Wild woodland ferns & meadow grass patches across the valley
+    for (let i = 0; i < 165; i++) {
+      const ang = rand(i * 15.1 + 3) * Math.PI * 2;
+      const rad = 14 + rand(i * 6.7 + 9) * 62;
+      const wx = Math.cos(ang) * rad * 1.14;
+      const wz = Math.sin(ang) * rad * 0.86;
+      if (!isClearOfVillage(wx, wz, -0.8)) continue;
+      addTuft(wx, wz, 0.85 + rand(i * 3.9) * 0.75, 1000 + i);
+    }
+    // Tall riverbank reeds lining both sides of the winding creek
+    for (let i = 0; i < 64; i++) {
+      const wz = -54 + i * 1.75;
+      if (Math.abs(wz - BRIDGE_Z) < 4.8) continue;
+      const side = i % 2 === 0 ? -1 : 1;
+      const wx = riverCenterX(wz) + side * (RIVER_HALF_WIDTH + 0.35 + rand(i * 5.1) * 1.15);
+      addTuft(wx, wz, 1.1 + rand(i * 8.3) * 0.55, 2000 + i);
+    }
+
+    if (underMatrices.length > 0) {
+      const underGeo = new THREE.PlaneGeometry(1.5, 1.15);
+      this.undergrowthMesh = new THREE.InstancedMesh(underGeo, this.mats.undergrowth, underMatrices.length);
+      this.undergrowthMesh.receiveShadow = true;
+      underMatrices.forEach((m, idx) => this.undergrowthMesh.setMatrixAt(idx, m));
+      this.undergrowthMesh.instanceMatrix.needsUpdate = true;
+      this.undergrowthMesh.computeBoundingSphere();
+      this.scene.add(this.undergrowthMesh);
+    }
+
+    // 4. Natural mossy boulders & fallen bark-textured logs on the woodland floor
     const rockGeo = new THREE.DodecahedronGeometry(0.85, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x827e75, roughness: 0.94 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6f7063, roughness: 0.94 });
     const rockMatrices: THREE.Matrix4[] = [];
-    const shrubGeo = new THREE.DodecahedronGeometry(0.62, 1);
-    shrubGeo.scale(1.2, 0.72, 1.15);
-    const shrubMat = new THREE.MeshStandardMaterial({ color: 0x4f7836, roughness: 0.92 });
-    const shrubMatrices: THREE.Matrix4[] = [];
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 56; i++) {
       const ang = rand(i * 9.3 + 4) * Math.PI * 2;
-      const rad = 16 + rand(i * 13.7 + 2) * 74;
+      const rad = 16 + rand(i * 13.7 + 2) * 72;
       const wx = Math.cos(ang) * rad * 1.12;
       const wz = Math.sin(ang) * rad * 0.85;
       if (!isClearOfVillage(wx, wz)) continue;
       const wy = groundHeightAt(wx, wz);
-      const sc = 0.5 + rand(i * 4.9) * 1.1;
-      _euler.set(rand(i) * 0.4, rand(i * 2.1) * Math.PI * 2, rand(i * 3.3) * 0.4);
-      _quat.setFromEuler(_euler);
-      _v3.set(wx, wy + sc * 0.25, wz);
-      _v3B.set(sc * 1.25, sc * 0.72, sc);
-      _mat4.compose(_v3, _quat, _v3B);
-      if (i % 2 === 0) rockMatrices.push(_mat4.clone());
-      else shrubMatrices.push(_mat4.clone());
+      const sc = 0.55 + rand(i * 4.9) * 1.15;
+      if (i % 3 === 0) {
+        // Fallen mossy forest log
+        _euler.set(Math.PI / 2, rand(i * 2.1) * Math.PI * 2, 0.06);
+        _quat.setFromEuler(_euler);
+        _v3.set(wx, wy + sc * 0.16, wz);
+        _v3B.set(sc * 0.34, sc * 2.2, sc * 0.34);
+        _mat4.compose(_v3, _quat, _v3B);
+        logMatrices.push(_mat4.clone());
+      } else {
+        _euler.set(rand(i) * 0.4, rand(i * 2.1) * Math.PI * 2, rand(i * 3.3) * 0.4);
+        _quat.setFromEuler(_euler);
+        _v3.set(wx, wy + sc * 0.22, wz);
+        _v3B.set(sc * 1.3, sc * 0.68, sc);
+        _mat4.compose(_v3, _quat, _v3B);
+        rockMatrices.push(_mat4.clone());
+      }
     }
     if (rockMatrices.length > 0) {
       const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockMatrices.length);
@@ -690,32 +857,56 @@ export class VillageEngine3D {
       rocks.computeBoundingSphere();
       this.scene.add(rocks);
     }
-    if (shrubMatrices.length > 0) {
-      const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
-      shrubs.receiveShadow = true;
-      shrubMatrices.forEach((m, idx) => shrubs.setMatrixAt(idx, m));
-      shrubs.instanceMatrix.needsUpdate = true;
-      shrubs.computeBoundingSphere();
-      this.scene.add(shrubs);
+    if (logMatrices.length > 0) {
+      const logGeo = new THREE.CylinderGeometry(0.45, 0.52, 1.4, 7);
+      const logs = new THREE.InstancedMesh(logGeo, this.mats.bark, logMatrices.length);
+      logs.receiveShadow = true;
+      logs.castShadow = !this.isSoftwareGl;
+      logMatrices.forEach((m, idx) => logs.setMatrixAt(idx, m));
+      logs.instanceMatrix.needsUpdate = true;
+      logs.computeBoundingSphere();
+      this.scene.add(logs);
     }
+
+    this.updateForestSeasonColors(this.worldRef.current.season);
   }
 
   private updateForestSeasonColors(season: Season) {
-    for (let i = 0; i < this.pinePositions.length; i++) {
-      if (season === 'Winter') _color.setHex(0x526b6e);
-      else _color.setHex(0x2d5336).offsetHSL(0, 0, Math.sin(i * 3.7) * 0.04);
-      this.pineCanopy.setColorAt(i, _color);
+    if (this.pineCanopy) {
+      for (let i = 0; i < this.pineCardMeta.length; i++) {
+        const meta = this.pineCardMeta[i];
+        if (season === 'Winter') _color.setHex(0x6c8282);
+        else _color.setHex(0x2d4a31).offsetHSL(0, 0, Math.sin(meta.treeIdx * 3.7) * 0.04);
+        _color.multiplyScalar(meta.shade);
+        this.pineCanopy.setColorAt(i, _color);
+      }
+      if (this.pineCanopy.instanceColor) this.pineCanopy.instanceColor.needsUpdate = true;
     }
-    if (this.pineCanopy.instanceColor) this.pineCanopy.instanceColor.needsUpdate = true;
 
-    for (let i = 0; i < this.oakPositions.length; i++) {
-      if (season === 'Winter') _color.setHex(0xa8b4bc);
-      else if (season === 'Autumn') _color.setHex(i % 3 === 0 ? 0xb4522e : i % 3 === 1 ? 0xc88a32 : 0x8f4e2a);
-      else if (season === 'Summer') _color.setHex(0x3f6b2e).offsetHSL(0, 0, Math.sin(i * 2.1) * 0.05);
-      else _color.setHex(0x55873e).offsetHSL(0, 0, Math.sin(i * 2.1) * 0.05);
-      this.oakCanopy.setColorAt(i, _color);
+    if (this.oakCanopy) {
+      for (let i = 0; i < this.oakCardMeta.length; i++) {
+        const meta = this.oakCardMeta[i];
+        if (season === 'Winter') _color.setHex(0x9ca5a9);
+        else if (season === 'Autumn') _color.setHex(meta.treeIdx % 3 === 0 ? 0xa64e2a : meta.treeIdx % 3 === 1 ? 0xbd8430 : 0x7d4c28);
+        else if (season === 'Summer') _color.setHex(0x415f2e).offsetHSL(0, 0, Math.sin(meta.treeIdx * 2.1) * 0.05);
+        else _color.setHex(0x527337).offsetHSL(0, 0, Math.sin(meta.treeIdx * 2.1) * 0.05);
+        _color.multiplyScalar(meta.shade);
+        this.oakCanopy.setColorAt(i, _color);
+      }
+      if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
     }
-    if (this.oakCanopy.instanceColor) this.oakCanopy.instanceColor.needsUpdate = true;
+
+    if (this.undergrowthMesh) {
+      for (let i = 0; i < this.undergrowthSeeds.length; i++) {
+        const sd = this.undergrowthSeeds[i];
+        if (season === 'Winter') _color.setHex(0x9aa4a6);
+        else if (season === 'Autumn') _color.setHex(0x8a743d).offsetHSL(0, 0, Math.sin(sd) * 0.06);
+        else if (season === 'Summer') _color.setHex(0x4e662f).offsetHSL(0, 0, Math.sin(sd) * 0.05);
+        else _color.setHex(0x5c7536).offsetHSL(0, 0, Math.sin(sd) * 0.05);
+        this.undergrowthMesh.setColorAt(i, _color);
+      }
+      if (this.undergrowthMesh.instanceColor) this.undergrowthMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   private buildPlotMarkers() {
@@ -795,16 +986,16 @@ export class VillageEngine3D {
       this.hemiLight.intensity = 0.38 + twilight * 0.14;
       this.lampLights.forEach((l) => (l.intensity = 6.5));
     } else if (twilight > 0.25) {
-      _color.setHex(0xc5d8e2).lerp(new THREE.Color(0xc99668), twilight);
-      this.sunLight.intensity = 1.45 + (1 - twilight) * 0.85;
-      this.sunLight.color.setHex(0xfff0cc).lerp(new THREE.Color(0xffae6b), twilight * 0.85);
-      this.hemiLight.intensity = 0.62 + (1 - twilight) * 0.24;
+      _color.setHex(0xbad0e0).lerp(new THREE.Color(0xc99668), twilight);
+      this.sunLight.intensity = 1.48 + (1 - twilight) * 0.85;
+      this.sunLight.color.setHex(0xffe9c2).lerp(new THREE.Color(0xffae6b), twilight * 0.85);
+      this.hemiLight.intensity = 0.65 + (1 - twilight) * 0.24;
       this.lampLights.forEach((l) => (l.intensity = twilight * 4.5));
     } else {
-      _color.setHex(st.season === 'Winter' ? 0xcad6df : st.weather === 'Overcast' || st.weather === 'Rain' ? 0x9faeb5 : 0xc5d8e2);
-      this.sunLight.intensity = 1.8 + dayArc * 0.7;
-      this.sunLight.color.setHex(st.weather === 'Storm' ? 0xcfd6de : 0xfff0cc);
-      this.hemiLight.intensity = 0.85;
+      _color.setHex(st.season === 'Winter' ? 0xc8d5de : st.weather === 'Overcast' || st.weather === 'Rain' ? 0x9aaab3 : 0xbad0e0);
+      this.sunLight.intensity = 1.85 + dayArc * 0.72;
+      this.sunLight.color.setHex(st.weather === 'Storm' ? 0xcfd6de : 0xffe9c2);
+      this.hemiLight.intensity = 0.88;
       this.lampLights.forEach((l) => (l.intensity = 0));
     }
     this.scene.background = _color;
@@ -812,9 +1003,16 @@ export class VillageEngine3D {
 
     // 2. Buildings sync
     for (const b of st.buildings) {
+      const sig = b.type === 'cottage' ? `${b.level}_${b.burgageExtension ?? 'none'}` : `${b.level}`;
       let rig = this.buildingRigs.get(b.id);
+      if (rig && rig.group.userData.visualSig !== sig) {
+        this.scene.remove(rig.group);
+        this.buildingRigs.delete(b.id);
+        rig = undefined;
+      }
       if (!rig) {
         rig = buildBuildingMesh(b, this.mats);
+        rig.group.userData.visualSig = sig;
         const wp = simToWorld(b.x, b.y);
         const wy = groundHeightAt(wp.x, wp.z);
         rig.group.position.set(wp.x, wy, wp.z);
@@ -948,6 +1146,37 @@ export class VillageEngine3D {
     // Travelling merchant wagon visibility
     if (this.caravanGroup) {
       this.caravanGroup.visible = Boolean(st.travellingMerchant?.active);
+    }
+
+    // 2b. Livestock (Oxen near Hitching Post/farms & Sheep grazing near Pasture)
+    const hitch = st.buildings.find((b) => b.built && b.type === 'hitching_post');
+    const oxAnchor = hitch ? simToWorld(hitch.x, hitch.y) : simToWorld(640, 420);
+    const oxCount = Math.min(this.oxMeshes.length, st.livestock?.oxen ?? 0);
+    for (let i = 0; i < this.oxMeshes.length; i++) {
+      const ox = this.oxMeshes[i];
+      ox.visible = i < oxCount;
+      if (!ox.visible) continue;
+      const ang = this.elapsed * 0.24 + i * 2.1;
+      const rad = 2.6 + (i % 2) * 1.4;
+      const wx = oxAnchor.x + Math.cos(ang) * rad;
+      const wz = oxAnchor.z + Math.sin(ang) * rad;
+      ox.position.set(wx, groundHeightAt(wx, wz), wz);
+      ox.rotation.y = -ang;
+    }
+
+    const pasture = st.buildings.find((b) => b.built && b.type === 'sheep_pasture');
+    const sheepAnchor = pasture ? simToWorld(pasture.x, pasture.y) : simToWorld(410, 460);
+    const sheepCount = Math.min(this.sheepMeshes.length, st.livestock?.sheep ?? 0);
+    for (let i = 0; i < this.sheepMeshes.length; i++) {
+      const sh = this.sheepMeshes[i];
+      sh.visible = i < sheepCount;
+      if (!sh.visible) continue;
+      const ang = this.elapsed * 0.18 + i * 1.15;
+      const rad = 2.2 + (i % 3) * 1.35;
+      const wx = sheepAnchor.x + Math.cos(ang) * rad;
+      const wz = sheepAnchor.z + Math.sin(ang) * rad;
+      sh.position.set(wx, groundHeightAt(wx, wz) + Math.abs(Math.sin(this.elapsed * 2.4 + i)) * 0.04, wz);
+      sh.rotation.y = -ang + Math.sin(this.elapsed * 0.8 + i) * 0.35;
     }
 
     // 3. Build plots markers

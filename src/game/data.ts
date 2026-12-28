@@ -51,15 +51,18 @@ export const JOB_DEFS: Record<JobId, JobDef> = {
   Child: { id: 'Child', label: 'Child', baseWage: 0, summary: 'Grows into a youth at age 12', combat: false },
   Farmer: { id: 'Farmer', label: 'Farmer', baseWage: 4, buildingType: 'farm', summary: 'Plows, seeds, tends & harvests grain', combat: false },
   Fisher: { id: 'Fisher', label: 'Fisherman', baseWage: 4, buildingType: 'fishing_hut', summary: 'Catches fresh fish from the creek', combat: false },
-  Woodcutter: { id: 'Woodcutter', label: 'Woodcutter', baseWage: 4, buildingType: 'timber_mill', summary: 'Fells timber for building & winter fuel', combat: false },
+  Woodcutter: { id: 'Woodcutter', label: 'Woodcutter', baseWage: 4, buildingType: 'timber_mill', summary: 'Fells timber & splits hearth firewood', combat: false },
+  Hunter: { id: 'Hunter', label: 'Hunter', baseWage: 5, buildingType: 'hunting_camp', summary: 'Tracks deer for meat & leather hides', combat: false },
+  Forager: { id: 'Forager', label: 'Forager', baseWage: 4, buildingType: 'forager_hut', summary: 'Gathers forest berries & medicinal herbs', combat: false },
+  OxHandler: { id: 'OxHandler', label: 'Ox Driver', baseWage: 4, buildingType: 'hitching_post', summary: 'Guides oxen hauling timber & heavy plows', combat: false },
   Miner: { id: 'Miner', label: 'Stone Mason', baseWage: 5, buildingType: 'quarry', summary: 'Extracts stone and iron ore', combat: false },
   Baker: { id: 'Baker', label: 'Baker', baseWage: 5, buildingType: 'bakery', summary: 'Bakes grain into nutritious bread', combat: false },
   Blacksmith: { id: 'Blacksmith', label: 'Blacksmith', baseWage: 6, buildingType: 'smithy', summary: 'Forges iron tools & arms the guard', combat: false },
-  Merchant: { id: 'Merchant', label: 'Merchant', baseWage: 6, buildingType: 'market', summary: 'Boosts tariff revenue & trade deals', combat: false },
-  Tavernkeeper: { id: 'Tavernkeeper', label: 'Tavernkeeper', baseWage: 5, buildingType: 'tavern', summary: 'Brews ale & eases villager stress', combat: false },
+  Merchant: { id: 'Merchant', label: 'Merchant', baseWage: 6, buildingType: 'market', summary: 'Runs market stalls & regional wealth trade', combat: false },
+  Tavernkeeper: { id: 'Tavernkeeper', label: 'Tavernkeeper', baseWage: 5, buildingType: 'tavern', summary: 'Brews ale & lifts village approval', combat: false },
   Apothecary: { id: 'Apothecary', label: 'Apothecary', baseWage: 6, buildingType: 'apothecary', summary: 'Gathers herbs & cures sickness', combat: false },
-  Weaver: { id: 'Weaver', label: 'Weaver', baseWage: 4, buildingType: 'weaver', summary: 'Spins wool into warm winter cloth', combat: false },
-  Scholar: { id: 'Scholar', label: 'Steward', baseWage: 6, buildingType: 'chapel', summary: 'Calms unrest & writes chronicles', combat: false },
+  Weaver: { id: 'Weaver', label: 'Weaver', baseWage: 4, buildingType: 'weaver', summary: 'Spins wool & hides into warm clothes', combat: false },
+  Scholar: { id: 'Scholar', label: 'Steward', baseWage: 6, buildingType: 'chapel', summary: 'Tends church approval, influence & chronicles', combat: false },
   Guard: { id: 'Guard', label: 'Village Guard', baseWage: 7, buildingType: 'watchtower', summary: 'Local militia protecting the town', combat: true },
   Mercenary: { id: 'Mercenary', label: 'Mercenary', baseWage: 14, buildingType: 'watchtower', summary: 'Elite sellsword; deserts if unpaid', combat: true },
 };
@@ -70,6 +73,9 @@ export const ASSIGNABLE_JOBS: JobId[] = [
   'Farmer',
   'Fisher',
   'Woodcutter',
+  'Hunter',
+  'Forager',
+  'OxHandler',
   'Miner',
   'Baker',
   'Blacksmith',
@@ -84,12 +90,16 @@ export const ASSIGNABLE_JOBS: JobId[] = [
 export const COMMODITY_META: Record<CommodityId, { label: string; basePrice: number; startStock: number }> = {
   grain: { label: 'Grain', basePrice: 3, startStock: 90 },
   bread: { label: 'Bread', basePrice: 6, startStock: 65 },
-  fish: { label: 'Fish', basePrice: 5, startStock: 22 },
+  fish: { label: 'Fish', basePrice: 5, startStock: 24 },
+  meat: { label: 'Venison & Meat', basePrice: 7, startStock: 18 },
+  berries: { label: 'Berries', basePrice: 4, startStock: 22 },
   timber: { label: 'Timber', basePrice: 4, startStock: 75 },
+  firewood: { label: 'Firewood', basePrice: 3, startStock: 48 },
   stone: { label: 'Stone', basePrice: 6, startStock: 40 },
   iron: { label: 'Iron', basePrice: 11, startStock: 18 },
   wool: { label: 'Wool', basePrice: 5, startStock: 26 },
-  cloth: { label: 'Cloth', basePrice: 10, startStock: 20 },
+  leather: { label: 'Leather', basePrice: 7, startStock: 16 },
+  cloth: { label: 'Cloth', basePrice: 10, startStock: 22 },
   ale: { label: 'Ale', basePrice: 8, startStock: 24 },
   herbs: { label: 'Herbs', basePrice: 9, startStock: 16 },
 };
@@ -98,17 +108,17 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
   manor: {
     type: 'manor', label: 'Lord’s Manor', costGold: 0, costTimber: 0, costStone: 0, upkeep: 4,
     capacity: 6, workerSlots: 0, width: 132, height: 88, preferredZone: 'hill',
-    summary: 'Seat of the ruling dynasty and treasury vault.', buildable: false,
+    summary: 'Seat of the ruling dynasty, retinue hall, and treasury vault.', buildable: false,
   },
   townhall: {
     type: 'townhall', label: 'Main Townhall', costGold: 150, costTimber: 28, costStone: 36, upkeep: 5,
     capacity: 2, workerSlots: 2, jobProvided: 'Scholar', width: 118, height: 88, preferredZone: 'village',
-    summary: 'Civic heart of the town with clock tower; boosts taxes, prestige & loyalty.', buildable: true,
+    summary: 'Civic heart of the town with clock tower; boosts taxes, prestige & approval.', buildable: true,
   },
   cottage: {
-    type: 'cottage', label: 'Cottage', costGold: 32, costTimber: 14, costStone: 4, upkeep: 1,
+    type: 'cottage', label: 'Burgage Plot', costGold: 32, costTimber: 14, costStone: 4, upkeep: 1,
     capacity: 4, workerSlots: 0, width: 64, height: 52, preferredZone: 'village',
-    summary: 'Houses a family of up to 4; enables new births.', buildable: true,
+    summary: 'Family burgage with backyard plot; upgrade Lv.1–3 & add artisan extensions.', buildable: true,
   },
   farm: {
     type: 'farm', label: 'Wheat Farm', costGold: 28, costTimber: 10, costStone: 2, upkeep: 1,
@@ -120,10 +130,35 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
     capacity: 0, workerSlots: 2, jobProvided: 'Fisher', width: 76, height: 58, preferredZone: 'river',
     summary: 'Riverbank stilt hut with pier & boat supplying steady fresh fish.', buildable: true,
   },
+  hunting_camp: {
+    type: 'hunting_camp', label: 'Hunting Camp', costGold: 30, costTimber: 12, costStone: 2, upkeep: 1,
+    capacity: 0, workerSlots: 2, jobProvided: 'Hunter', width: 72, height: 56, preferredZone: 'forest',
+    summary: 'Forest hunters harvest wild venison meat & raw leather hides.', buildable: true,
+  },
+  forager_hut: {
+    type: 'forager_hut', label: 'Forager Hut', costGold: 26, costTimber: 10, costStone: 2, upkeep: 1,
+    capacity: 0, workerSlots: 2, jobProvided: 'Forager', width: 66, height: 54, preferredZone: 'forest',
+    summary: 'Gathers wild woodland berries & medicinal herbs in Spring–Autumn.', buildable: true,
+  },
+  hitching_post: {
+    type: 'hitching_post', label: 'Ox Hitching Post', costGold: 24, costTimber: 10, costStone: 0, upkeep: 1,
+    capacity: 0, workerSlots: 1, jobProvided: 'OxHandler', width: 64, height: 50, preferredZone: 'village',
+    summary: 'Shelters hauling oxen; +30% construction & heavy-plow speed per ox.', buildable: true,
+  },
+  sheep_pasture: {
+    type: 'sheep_pasture', label: 'Sheep Farm', costGold: 42, costTimber: 14, costStone: 4, upkeep: 2,
+    capacity: 0, workerSlots: 1, jobProvided: 'Farmer', width: 92, height: 64, preferredZone: 'farmland',
+    summary: 'Meadow sheepfold multiplying wool fleece & natural field fertility.', buildable: true,
+  },
+  trading_post: {
+    type: 'trading_post', label: 'Trading Post', costGold: 68, costTimber: 20, costStone: 10, upkeep: 3,
+    capacity: 0, workerSlots: 2, jobProvided: 'Merchant', width: 88, height: 62, preferredZone: 'village',
+    summary: 'Establishes permanent export/import trade routes with neighboring shires.', buildable: true,
+  },
   timber_mill: {
-    type: 'timber_mill', label: 'Timber Mill', costGold: 38, costTimber: 8, costStone: 6, upkeep: 2,
+    type: 'timber_mill', label: 'Logging & Wood Camp', costGold: 38, costTimber: 8, costStone: 6, upkeep: 2,
     capacity: 0, workerSlots: 2, jobProvided: 'Woodcutter', width: 78, height: 58, preferredZone: 'forest',
-    summary: 'Steadies timber output for construction & winter.', buildable: true,
+    summary: 'Fells construction timber and splits hearth firewood.', buildable: true,
   },
   quarry: {
     type: 'quarry', label: 'Quarry Yard', costGold: 48, costTimber: 16, costStone: 4, upkeep: 2,
@@ -138,17 +173,17 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
   smithy: {
     type: 'smithy', label: 'Blacksmith', costGold: 62, costTimber: 14, costStone: 14, upkeep: 3,
     capacity: 0, workerSlots: 2, jobProvided: 'Blacksmith', width: 74, height: 58, preferredZone: 'village',
-    summary: 'Boosts guard combat power and village trade.', buildable: true,
+    summary: 'Boosts guard combat power, retinue armor & village trade.', buildable: true,
   },
   market: {
-    type: 'market', label: 'Market Hall', costGold: 72, costTimber: 18, costStone: 12, upkeep: 3,
+    type: 'market', label: 'Market Square Stalls', costGold: 62, costTimber: 16, costStone: 8, upkeep: 2,
     capacity: 0, workerSlots: 2, jobProvided: 'Merchant', width: 88, height: 62, preferredZone: 'village',
-    summary: 'Increases tariff income and stabilizes prices.', buildable: true,
+    summary: 'Distributes food, fuel & clothing stalls to raise burgage Approval.', buildable: true,
   },
   tavern: {
     type: 'tavern', label: 'Tavern & Inn', costGold: 68, costTimber: 20, costStone: 10, upkeep: 3,
     capacity: 0, workerSlots: 2, jobProvided: 'Tavernkeeper', width: 80, height: 62, preferredZone: 'village',
-    summary: 'Brews ale; lowers villager stress and lifts morale.', buildable: true,
+    summary: 'Brews ale; eases villager stress and satisfies burgage entertainment.', buildable: true,
   },
   apothecary: {
     type: 'apothecary', label: 'Apothecary', costGold: 60, costTimber: 12, costStone: 10, upkeep: 3,
@@ -156,9 +191,9 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
     summary: 'Gathers herbs and halts deadly fever outbreaks.', buildable: true,
   },
   chapel: {
-    type: 'chapel', label: 'Chapel', costGold: 85, costTimber: 14, costStone: 20, upkeep: 2,
+    type: 'chapel', label: 'Village Church', costGold: 85, costTimber: 14, costStone: 20, upkeep: 2,
     capacity: 0, workerSlots: 1, jobProvided: 'Scholar', width: 74, height: 70, preferredZone: 'village',
-    summary: 'Offers solace against grief, stress, and unrest.', buildable: true,
+    summary: 'Offers spiritual comfort, lowers unrest & generates Lord Influence.', buildable: true,
   },
   bank: {
     type: 'bank', label: 'Charter Bank', costGold: 110, costTimber: 16, costStone: 24, upkeep: 4,
@@ -171,9 +206,9 @@ export const BUILDING_BLUEPRINTS: Record<BuildingType, BuildingBlueprint> = {
     summary: 'Early warning & defensive bastion against raiders.', buildable: true,
   },
   weaver: {
-    type: 'weaver', label: 'Weaver Loom', costGold: 42, costTimber: 12, costStone: 6, upkeep: 2,
+    type: 'weaver', label: 'Weaver & Tannery', costGold: 42, costTimber: 12, costStone: 6, upkeep: 2,
     capacity: 0, workerSlots: 1, jobProvided: 'Weaver', width: 68, height: 54, preferredZone: 'village',
-    summary: 'Turns wool into warm cloth protecting winter health.', buildable: true,
+    summary: 'Spins wool & leather hides into warm winter clothing.', buildable: true,
   },
   builder_yard: {
     type: 'builder_yard', label: 'Builder’s Guild', costGold: 52, costTimber: 18, costStone: 10, upkeep: 2,
@@ -331,6 +366,90 @@ export const CRAFTING_RECIPES: import('./types').CraftingRecipe[] = [
     outputs: {},
     prestigeDelta: 10,
   },
+  {
+    id: 'split_firewood',
+    label: 'Split Firewood & Charcoal',
+    summary: 'Split raw logs into +12 Hearth Firewood (+18 with Charcoal Burning perk).',
+    goldCost: 0,
+    inputs: { timber: 5 },
+    outputs: { firewood: 12 },
+  },
+  {
+    id: 'tan_leather',
+    label: 'Tailor Leather Cloaks',
+    summary: 'Stitch hunted leather hides into durable +6 Cloth garments.',
+    goldCost: 2,
+    inputs: { leather: 6 },
+    outputs: { cloth: 6 },
+    moraleDelta: 2,
+  },
+];
+
+export const DEV_PERKS: {
+  id: import('./types').DevPerkId;
+  branch: import('./types').DevBranch;
+  label: string;
+  summary: string;
+  requires?: import('./types').DevPerkId;
+}[] = [
+  { id: 'heavy_plow', branch: 'Farming', label: 'Heavy Plow', summary: 'Oxen plow fields & boost wheat growth speed +40%.' },
+  { id: 'fertilization', branch: 'Farming', label: 'Sheep Fertilization', summary: 'Sheep boost soil moisture & grain yield +30%.', requires: 'heavy_plow' },
+  { id: 'orchardry', branch: 'Farming', label: 'Orchards & Plots', summary: 'Backyard gardens & foragers yield +50% food.', requires: 'fertilization' },
+  { id: 'trapping', branch: 'Forestry', label: 'Woodland Trapping', summary: 'Woodcutters passively trap meat & leather hides daily.' },
+  { id: 'charcoal_burning', branch: 'Forestry', label: 'Charcoal Burning', summary: 'Doubles firewood fuel efficiency & crafting yield.', requires: 'trapping' },
+  { id: 'forest_management', branch: 'Forestry', label: 'Forest Management', summary: '+35% timber, berry & herb yields across forest camps.', requires: 'charcoal_burning' },
+  { id: 'trade_logistics', branch: 'Trade', label: 'Trade Logistics', summary: 'Halves trade route unlock cost & boosts route income +30%.' },
+  { id: 'better_deals', branch: 'Trade', label: 'Better Deals', summary: '+18% better market buy/sell margins.', requires: 'trade_logistics' },
+  { id: 'guild_charter', branch: 'Trade', label: 'Guild Charter', summary: 'Upgraded Lv.2+ Burgage Artisans earn double Regional Wealth.', requires: 'better_deals' },
+  { id: 'armorers', branch: 'Manor', label: 'Manor Armorers', summary: '+35% Guard & Retinue combat strength.' },
+  { id: 'burgh_tithes', branch: 'Manor', label: 'Burgh Tithes', summary: '+30% Lord Influence & Burgage silver generation.', requires: 'armorers' },
+  { id: 'deep_mining', branch: 'Manor', label: 'Deep Shaft Mining', summary: '+50% Stone & Iron extraction at quarry yards.', requires: 'burgh_tithes' },
+];
+
+export const MANOR_POLICIES: {
+  id: import('./types').PolicyId;
+  label: string;
+  summary: string;
+}[] = [
+  { id: 'strict_fasting', label: 'Strict Fasting', summary: '-25% daily food consumption across families (-5% Approval).' },
+  { id: 'hunting_grounds', label: 'Hunting Grounds', summary: '+60% Hunting Camp meat & leather yield (-15% farm crop rate).' },
+  { id: 'guild_exemption', label: 'Craftsman Exemption', summary: '+50% Regional Wealth from Burgage Lv.2+ artisans (-20% tariffs).' },
+  { id: 'ale_subsidy', label: 'Ale Hearth Subsidy', summary: '-35% villager stress & +7% Approval (consumes extra Ale).' },
+];
+
+export const BURGAGE_EXTENSION_DEFS: Record<
+  import('./types').BurgageExtension,
+  { label: string; costWealth: number; costTimber: number; summary: string }
+> = {
+  none: { label: 'Empty Yard', costWealth: 0, costTimber: 0, summary: 'No artisan backyard plot installed.' },
+  vegetables: { label: 'Vegetable Garden', costWealth: 15, costTimber: 4, summary: '+Grain & Berries harvested every season.' },
+  chickens: { label: 'Chicken Coop', costWealth: 22, costTimber: 6, summary: '+Meat & food variety for burgage Approval.' },
+  goats: { label: 'Goat Shed', costWealth: 25, costTimber: 8, summary: '+Steady Leather hides & Wool each day.' },
+  cobbler: { label: 'Cobbler Workshop (Lv.2+)', costWealth: 38, costTimber: 8, summary: 'Crafts shoes from leather for +Regional Wealth.' },
+  brewer: { label: 'Backyard Brewery (Lv.2+)', costWealth: 44, costTimber: 10, summary: 'Turns Grain into Ale & raises Tavern joy.' },
+};
+
+export const SETTLEMENT_LEVEL_NAMES = [
+  'Settler Camp',
+  'Small Village',
+  'Medium Village',
+  'Large Town',
+  'Prosperous Burgh',
+  'Baronial Capital',
+];
+
+export const INITIAL_TRADE_ROUTES: import('./types').TradeRouteState[] = [
+  { id: 'tr_grain', town: 'Crownbridge', commodity: 'grain', mode: 'export', unlocked: true, unlockCost: 0, unitPrice: 4, dailyVolume: 2 },
+  { id: 'tr_bread', town: 'Highmarch', commodity: 'bread', mode: 'export', unlocked: false, unlockCost: 45, unitPrice: 8, dailyVolume: 2 },
+  { id: 'tr_cloth', town: 'Oakendale', commodity: 'cloth', mode: 'export', unlocked: false, unlockCost: 55, unitPrice: 13, dailyVolume: 1.5 },
+  { id: 'tr_ale', town: 'Westford', commodity: 'ale', mode: 'export', unlocked: false, unlockCost: 50, unitPrice: 10, dailyVolume: 2 },
+  { id: 'tr_iron', town: 'Stonehelm', commodity: 'iron', mode: 'import', unlocked: false, unlockCost: 40, unitPrice: 9, dailyVolume: 1.5 },
+  { id: 'tr_saltfish', town: 'Greymouth', commodity: 'fish', mode: 'export', unlocked: false, unlockCost: 38, unitPrice: 7, dailyVolume: 2 },
+];
+
+export const INITIAL_BANDIT_CAMPS: import('./types').BanditCamp[] = [
+  { id: 'camp_1', name: 'Blackthorn Hollow', strength: 26, lootGold: 65, influenceReward: 40, daysUntilRaid: 14 },
+  { id: 'camp_2', name: 'Ashen Ridge Hideout', strength: 42, lootGold: 110, influenceReward: 65, daysUntilRaid: 24 },
 ];
 
 export const RECRUIT_QUOTES: Partial<Record<JobId, string[]>> = {

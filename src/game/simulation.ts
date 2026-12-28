@@ -1,18 +1,24 @@
 import { soundEngine } from './audio';
 import {
   BUILDING_BLUEPRINTS,
+  BURGAGE_EXTENSION_DEFS,
   CHARTER_RANKS,
   COMMODITY_META,
   CRAFTING_RECIPES,
   DAYS_PER_SEASON,
+  DEV_PERKS,
   FEMALE_NAMES,
   HAIR_COLORS,
   HOUSE_SURNAMES,
+  INITIAL_BANDIT_CAMPS,
+  INITIAL_TRADE_ROUTES,
   JOB_DEFS,
   MALE_NAMES,
+  MANOR_POLICIES,
   PERSONALITY_TRAITS,
   RECRUIT_QUOTES,
   SEASONS,
+  SETTLEMENT_LEVEL_NAMES,
   SKIN_TONES,
   STORY_EVENTS,
   TALENT_DEFS,
@@ -26,16 +32,20 @@ import {
   Building,
   BuildingType,
   BuildPlot,
+  BurgageExtension,
   CommodityId,
   CommodityState,
+  DevPerkId,
   DiseaseType,
   FarmStage,
   JobId,
   LifeStage,
   LordMember,
   MentalState,
+  MilitiaStance,
   NpcBrain,
   NpcTradeOffer,
+  PolicyId,
   Raider,
   RecruitCandidate,
   Season,
@@ -219,7 +229,7 @@ export function updateNpcBrain(state: WorldState, v: Villager) {
 
 export function generateRecruits(state: WorldState): RecruitCandidate[] {
   const poolJobs: JobId[] = [
-    'Farmer', 'Blacksmith', 'Miner', 'Merchant', 'Apothecary', 'Baker', 'Tavernkeeper', 'Weaver', 'Scholar', 'Builder', 'Guard', 'Mercenary',
+    'Farmer', 'Hunter', 'Forager', 'OxHandler', 'Blacksmith', 'Miner', 'Merchant', 'Apothecary', 'Baker', 'Tavernkeeper', 'Weaver', 'Scholar', 'Builder', 'Guard', 'Mercenary',
   ];
   const orderedJobs: JobId[] = ['Builder', Math.random() < 0.55 ? 'Mercenary' : 'Guard'];
   while (orderedJobs.length < 5) {
@@ -308,8 +318,9 @@ export function generateTravellingMerchant(state: WorldState): TravellingMerchan
 export function getVillagerTradeOffers(state: WorldState, v: Villager): NpcTradeOffer[] {
   if (!v.alive || v.lifeStage === 'Child') return [];
   const price = (id: CommodityId, mult: number) => Math.max(1, Math.round(state.commodities[id].price * mult));
-  const discount = hasTalent(v, 'silver_tongue') ? 0.96 : v.loyalty > 78 ? 0.9 : v.loyalty < 35 ? 1.15 : 1;
-  const sellBonus = v.loyalty > 75 ? 1.12 : 1.02;
+  const perkDeals = hasPerk(state, 'better_deals');
+  const discount = (hasTalent(v, 'silver_tongue') ? 0.96 : v.loyalty > 78 ? 0.9 : v.loyalty < 35 ? 1.15 : 1) * (perkDeals ? 0.85 : 1);
+  const sellBonus = (v.loyalty > 75 ? 1.12 : 1.02) * (perkDeals ? 1.16 : 1);
   const offers: NpcTradeOffer[] = [];
 
   if (v.job === 'Farmer') {
@@ -323,9 +334,25 @@ export function getVillagerTradeOffers(state: WorldState, v: Villager): NpcTrade
       { id: `${v.id}_f_b`, commodity: 'fish', mode: 'buy', unitPrice: price('fish', 0.8 * discount), maxQty: 14, remainingQty: 14, note: 'Fresh creek catch' },
       { id: `${v.id}_a_s`, commodity: 'ale', mode: 'sell', unitPrice: price('ale', 1.14 * sellBonus), maxQty: 8, remainingQty: 8, note: 'Warmth by the river' },
     );
+  } else if (v.job === 'Hunter') {
+    offers.push(
+      { id: `${v.id}_mt_b`, commodity: 'meat', mode: 'buy', unitPrice: price('meat', 0.82 * discount), maxQty: 12, remainingQty: 12, note: 'Smoked venison cuts' },
+      { id: `${v.id}_lt_b`, commodity: 'leather', mode: 'buy', unitPrice: price('leather', 0.84 * discount), maxQty: 10, remainingQty: 10, note: 'Cured deer hides' },
+    );
+  } else if (v.job === 'Forager') {
+    offers.push(
+      { id: `${v.id}_br_b2`, commodity: 'berries', mode: 'buy', unitPrice: price('berries', 0.8 * discount), maxQty: 16, remainingQty: 16, note: 'Woodland berry baskets' },
+      { id: `${v.id}_hb_b3`, commodity: 'herbs', mode: 'buy', unitPrice: price('herbs', 0.84 * discount), maxQty: 10, remainingQty: 10, note: 'Wild roots & sage' },
+    );
+  } else if (v.job === 'OxHandler') {
+    offers.push(
+      { id: `${v.id}_gr_s3`, commodity: 'grain', mode: 'sell', unitPrice: price('grain', 1.12 * sellBonus), maxQty: 12, remainingQty: 12, note: 'Draft ox feed' },
+      { id: `${v.id}_tm_b2`, commodity: 'timber', mode: 'buy', unitPrice: price('timber', 0.84 * discount), maxQty: 14, remainingQty: 14, note: 'Hauled oak logs' },
+    );
   } else if (v.job === 'Woodcutter') {
     offers.push(
       { id: `${v.id}_tm_b`, commodity: 'timber', mode: 'buy', unitPrice: price('timber', 0.8 * discount), maxQty: 18, remainingQty: 18, note: 'Fresh felled logs' },
+      { id: `${v.id}_fw_b`, commodity: 'firewood', mode: 'buy', unitPrice: price('firewood', 0.78 * discount), maxQty: 18, remainingQty: 18, note: 'Split hearth logs' },
       { id: `${v.id}_f_s`, commodity: 'fish', mode: 'sell', unitPrice: price('fish', 1.1 * sellBonus), maxQty: 10, remainingQty: 10, note: 'Woodland supper' },
     );
   } else if (v.job === 'Miner') {
@@ -378,18 +405,43 @@ export function hydrateWorldState(state: WorldState): WorldState {
   state.floatingTexts = [];
   if (typeof state.craftedTools !== 'number') state.craftedTools = 2;
   if (typeof state.recruitRefreshCost !== 'number') state.recruitRefreshCost = 12;
-  // Backfill newly added 'fish' commodity for older saved games
-  if (!state.commodities.fish) {
-    state.commodities.fish = {
-      id: 'fish',
-      label: COMMODITY_META.fish.label,
-      stock: COMMODITY_META.fish.startStock,
-      price: COMMODITY_META.fish.basePrice,
-      basePrice: COMMODITY_META.fish.basePrice,
-      trend: 0,
-      history: [COMMODITY_META.fish.basePrice, COMMODITY_META.fish.basePrice, COMMODITY_META.fish.basePrice],
-    };
+
+  // Backfill any newly added commodities (fish, meat, berries, firewood, leather) for older saved games
+  (Object.keys(COMMODITY_META) as CommodityId[]).forEach((cid) => {
+    if (!state.commodities[cid]) {
+      const meta = COMMODITY_META[cid];
+      state.commodities[cid] = {
+        id: cid,
+        label: meta.label,
+        stock: meta.startStock,
+        price: meta.basePrice,
+        basePrice: meta.basePrice,
+        trend: 0,
+        history: [meta.basePrice, meta.basePrice, meta.basePrice],
+      };
+    }
+  });
+
+  // Backfill Manor Lords systems on saved games
+  if (typeof state.regionalWealth !== 'number') state.regionalWealth = 85;
+  if (typeof state.influence !== 'number') state.influence = 60;
+  if (typeof state.settlementLevel !== 'number') state.settlementLevel = 2;
+  if (typeof state.devPoints !== 'number') state.devPoints = 1;
+  if (!Array.isArray(state.unlockedPerks)) state.unlockedPerks = [];
+  if (!Array.isArray(state.policies)) state.policies = [];
+  if (!state.livestock) state.livestock = { oxen: 1, sheep: 2, horses: 0 };
+  if (!state.militiaStance) state.militiaStance = 'work';
+  if (typeof state.retinueTier !== 'number') state.retinueTier = 1;
+  if (!Array.isArray(state.tradeRoutes) || state.tradeRoutes.length === 0) {
+    state.tradeRoutes = INITIAL_TRADE_ROUTES.map((r) => ({ ...r }));
   }
+  if (!Array.isArray(state.banditCamps)) {
+    state.banditCamps = INITIAL_BANDIT_CAMPS.map((c) => ({ ...c }));
+  }
+  if (typeof state.approval !== 'number') {
+    state.approval = computeApproval(state);
+  }
+
   if (!Array.isArray(state.recruits) || state.recruits.length === 0) {
     state.recruits = generateRecruits(state);
   }
@@ -411,6 +463,9 @@ export function hydrateWorldState(state: WorldState): WorldState {
     if (typeof b.buildProgress !== 'number') b.buildProgress = b.built ? 100 : 10;
     if (b.type === 'farm' && !b.farmStage) {
       b.farmStage = getFarmStageFromGrowth(b.cropGrowth ?? 0.45, state.season);
+    }
+    if (b.type === 'cottage' && !b.burgageExtension) {
+      b.burgageExtension = 'none';
     }
   }
   return state;
@@ -492,11 +547,68 @@ export function getVillageMorale(state: WorldState): number {
   return Math.round(clamp(avg, 0, 100));
 }
 
+export function hasPerk(state: WorldState, id: DevPerkId): boolean {
+  return Boolean(state.unlockedPerks?.includes(id));
+}
+
+export function hasPolicy(state: WorldState, id: PolicyId): boolean {
+  return Boolean(state.policies?.includes(id));
+}
+
+export function getFoodVarietyCount(state: WorldState): number {
+  const foods: CommodityId[] = ['bread', 'grain', 'fish', 'meat', 'berries'];
+  return foods.filter((k) => (state.commodities[k]?.stock ?? 0) >= 1).length;
+}
+
+export function getMarketFulfillment(state: WorldState): {
+  foodVariety: number;
+  hasFirewood: boolean;
+  hasClothing: boolean;
+  hasChapel: boolean;
+  hasTavern: boolean;
+  marketPct: number;
+} {
+  const foodVariety = getFoodVarietyCount(state);
+  const hasFirewood = (state.commodities.firewood?.stock ?? 0) >= 2;
+  const hasClothing = (state.commodities.cloth?.stock ?? 0) >= 2;
+  const hasChapel = state.buildings.some((b) => b.built && b.type === 'chapel');
+  const hasTavern = state.buildings.some((b) => b.built && b.type === 'tavern') && (state.commodities.ale?.stock ?? 0) >= 1;
+  const score =
+    (foodVariety >= 1 ? 20 : 0) +
+    (foodVariety >= 2 ? 15 : 0) +
+    (foodVariety >= 3 ? 10 : 0) +
+    (hasFirewood ? 20 : 0) +
+    (hasClothing ? 15 : 0) +
+    (hasChapel ? 10 : 0) +
+    (hasTavern ? 10 : 0);
+  return { foodVariety, hasFirewood, hasClothing, hasChapel, hasTavern, marketPct: Math.min(100, score) };
+}
+
+export function computeApproval(state: WorldState): number {
+  const mf = getMarketFulfillment(state);
+  let score = 42;
+  score += Math.min(18, mf.foodVariety * 4.5);
+  if (mf.hasFirewood) score += 8;
+  else score -= 12;
+  if (mf.hasClothing) score += 7;
+  if (mf.hasChapel) score += 7;
+  if (mf.hasTavern) score += 8;
+  if (state.taxes.landTax > 15) score -= (state.taxes.landTax - 15) * 1.1;
+  else if (state.taxes.landTax < 8) score += 4;
+  if (hasPolicy(state, 'strict_fasting')) score -= 5;
+  if (hasPolicy(state, 'ale_subsidy') && (state.commodities.ale?.stock ?? 0) >= 1) score += 7;
+  if (state.unrest > 45) score -= (state.unrest - 45) * 0.45;
+  if (state.raiders.length > 0) score -= 8;
+  return Math.round(clamp(score, 5, 100));
+}
+
 export function getTotalFood(state: WorldState): number {
   return Math.round(
     state.commodities.grain.stock * 0.65 +
     state.commodities.bread.stock +
-    (state.commodities.fish?.stock ?? 0) * 0.85
+    (state.commodities.fish?.stock ?? 0) * 0.85 +
+    (state.commodities.meat?.stock ?? 0) * 1.1 +
+    (state.commodities.berries?.stock ?? 0) * 0.75
   );
 }
 
@@ -504,6 +616,9 @@ export function getGuardCount(state: WorldState): { guards: number; mercenaries:
   const living = getLivingVillagers(state);
   const smithyBonus = state.buildings.some((b) => b.built && b.type === 'smithy') ? 1.25 : 1;
   const barracksBonus = state.buildings.some((b) => b.built && b.type === 'barracks') ? 1.2 : 1;
+  const retinueBonus = 1 + ((state.retinueTier ?? 1) - 1) * 0.25;
+  const armorerBonus = hasPerk(state, 'armorers') ? 1.35 : 1;
+  const stanceBonus = state.militiaStance === 'rally' ? 1.2 : 1;
   let guards = 0;
   let mercenaries = 0;
   let totalPower = 0;
@@ -511,10 +626,10 @@ export function getGuardCount(state: WorldState): { guards: number; mercenaries:
     const eyeMult = getTalentBonus(v, 'sharp_eye');
     if (v.job === 'Guard') {
       guards++;
-      totalPower += v.combatSkill * smithyBonus * barracksBonus * eyeMult;
+      totalPower += v.combatSkill * smithyBonus * barracksBonus * retinueBonus * armorerBonus * stanceBonus * eyeMult;
     } else if (v.job === 'Mercenary') {
       mercenaries++;
-      totalPower += v.combatSkill * 1.35 * smithyBonus * barracksBonus * eyeMult;
+      totalPower += v.combatSkill * 1.35 * smithyBonus * barracksBonus * retinueBonus * armorerBonus * stanceBonus * eyeMult;
     }
   }
   return { guards, mercenaries, totalPower: Math.round(totalPower) };
@@ -643,9 +758,12 @@ export function createInitialState(): WorldState {
   // Curated village layout matching our pastoral river-valley aesthetic
   const manor = makeBuilding('bld_manor', 'manor', 1125, 215, 'Aldervale Manor', 'Alder');
   const townhall = makeBuilding('bld_townhall', 'townhall', 822, 290, 'Aldervale Townhall', 'Alder');
-  const cottage1 = makeBuilding('bld_cot_1', 'cottage', 725, 405, 'Oakley Cottage', 'Oakley');
-  const cottage2 = makeBuilding('bld_cot_2', 'cottage', 885, 420, 'Hargrave House', 'Hargrave');
-  const cottage3 = makeBuilding('bld_cot_3', 'cottage', 695, 585, 'Briar Home', 'Briar');
+  const cottage1 = makeBuilding('bld_cot_1', 'cottage', 725, 405, 'Oakley Burgage', 'Oakley');
+  cottage1.burgageExtension = 'vegetables';
+  const cottage2 = makeBuilding('bld_cot_2', 'cottage', 885, 420, 'Hargrave Burgage', 'Hargrave');
+  cottage2.burgageExtension = 'none';
+  const cottage3 = makeBuilding('bld_cot_3', 'cottage', 695, 585, 'Briar Burgage', 'Briar');
+  cottage3.burgageExtension = 'chickens';
   const farm1 = makeBuilding('bld_farm_1', 'farm', 265, 360, 'Westbrook Wheatfield', 'Oakley');
   farm1.cropGrowth = 0.08;
   farm1.farmStage = 'plowing';
@@ -860,6 +978,19 @@ export function createInitialState(): WorldState {
     craftedTools: 2,
     recruits: [],
     recruitRefreshCost: 12,
+
+    approval: 64,
+    regionalWealth: 95,
+    influence: 65,
+    settlementLevel: 2,
+    devPoints: 1,
+    unlockedPerks: [],
+    policies: [],
+    livestock: { oxen: 1, sheep: 2, horses: 0 },
+    militiaStance: 'work',
+    retinueTier: 1,
+    tradeRoutes: INITIAL_TRADE_ROUTES.map((r) => ({ ...r })),
+    banditCamps: INITIAL_BANDIT_CAMPS.map((c) => ({ ...c })),
   };
 
   // Add starting fisherman down at Reedbank Fishing Hut
@@ -958,14 +1089,28 @@ function assignDailyTarget(state: WorldState, v: Villager) {
     return;
   }
 
-  // Guards patrol roads & bridge
+  // Guards respond to Militia Rally Stance or patrol roads & bridge
   if (v.job === 'Guard' || v.job === 'Mercenary') {
-    const patrols = [
-      { x: 525, y: 465, label: 'Guarding the stone bridge' },
-      { x: 1005, y: 345, label: 'Patrolling watchtower lane' },
-      { x: 865, y: 465, label: 'Walking the market green' },
-      { x: 1095, y: 265, label: 'Standing guard by the manor' },
-    ];
+    if (state.militiaStance === 'rally') {
+      v.targetX = 830 + (Math.random() - 0.5) * 44;
+      v.targetY = 465 + (Math.random() - 0.5) * 36;
+      v.activity = 'Rallied under Lord’s banner';
+      return;
+    }
+    const patrols =
+      state.militiaStance === 'patrol'
+        ? [
+            { x: 460, y: 465, label: 'Securing outer west bridgehead' },
+            { x: 1090, y: 390, label: 'Patrolling ridge approach' },
+            { x: 840, y: 630, label: 'Sweeping southern timber lane' },
+            { x: 1125, y: 245, label: 'Guarding manor hill road' },
+          ]
+        : [
+            { x: 525, y: 465, label: 'Guarding the stone bridge' },
+            { x: 1005, y: 345, label: 'Patrolling watchtower lane' },
+            { x: 865, y: 465, label: 'Walking the market green' },
+            { x: 1095, y: 265, label: 'Standing guard by the manor' },
+          ];
     const p = pick(patrols);
     v.targetX = p.x + (Math.random() - 0.5) * 35;
     v.targetY = p.y + (Math.random() - 0.5) * 28;
@@ -1120,6 +1265,14 @@ function processNewDay(state: WorldState) {
   const hasTownhall = state.buildings.some((b) => b.built && b.type === 'townhall');
   const toolBonus = (state.craftedTools ?? 0) > 0 ? 1.12 : 1;
 
+  const forestBonus = hasPerk(state, 'forest_management') ? 1.35 : 1;
+  const fertBonus = hasPerk(state, 'fertilization') ? 1.3 : 1;
+  const orchardBonus = hasPerk(state, 'orchardry') ? 1.5 : 1;
+  const huntPolicyMult = hasPolicy(state, 'hunting_grounds') ? 1.6 : 1;
+  const huntFarmPenalty = hasPolicy(state, 'hunting_grounds') ? 0.85 : 1;
+  const hasSheepFarm = state.buildings.some((b) => b.built && b.type === 'sheep_pasture');
+  const hasTradingPost = state.buildings.some((b) => b.built && b.type === 'trading_post');
+
   // Daily production from workers
   for (const v of living) {
     if (v.lifeStage === 'Child' || v.disease === 'Plague') continue;
@@ -1129,21 +1282,39 @@ function processNewDay(state: WorldState) {
 
     if (v.job === 'Farmer') {
       const wFactor = state.weather === 'Drought' ? 0.45 : state.weather === 'Storm' ? 0.6 : state.season === 'Winter' ? 0.15 : 1.15;
-      const amt = 1.9 * eff * wFactor * getTalentBonus(v, 'green_thumb') * (hasWindmill ? 1.28 : 1) * lvlMult;
+      const amt = 1.9 * eff * wFactor * getTalentBonus(v, 'green_thumb') * (hasWindmill ? 1.28 : 1) * fertBonus * huntFarmPenalty * lvlMult;
       state.commodities.grain.stock += amt;
       if (work) work.seasonalRevenue += amt * state.commodities.grain.price * 0.4;
     } else if (v.job === 'Fisher') {
       const fishAmt = 1.75 * eff * (state.weather === 'Storm' ? 0.55 : 1) * lvlMult;
       state.commodities.fish.stock += fishAmt;
       if (work) work.seasonalRevenue += fishAmt * state.commodities.fish.price * 0.4;
+    } else if (v.job === 'Hunter') {
+      const meatAmt = 1.55 * eff * huntPolicyMult * lvlMult;
+      const hideAmt = 0.85 * eff * huntPolicyMult * lvlMult;
+      state.commodities.meat.stock += meatAmt;
+      state.commodities.leather.stock += hideAmt;
+    } else if (v.job === 'Forager') {
+      if (state.season !== 'Winter') {
+        state.commodities.berries.stock += 1.65 * eff * orchardBonus * forestBonus * lvlMult;
+        state.commodities.herbs.stock += 0.5 * eff * forestBonus * lvlMult;
+      }
+    } else if (v.job === 'OxHandler') {
+      state.commodities.timber.stock += 0.85 * eff * (1 + (state.livestock?.oxen ?? 1) * 0.25);
     } else if (v.job === 'Woodcutter') {
-      const amt = 1.55 * eff * (state.weather === 'Storm' ? 0.6 : 1) * lvlMult;
+      const amt = 1.45 * eff * (state.weather === 'Storm' ? 0.6 : 1) * forestBonus * lvlMult;
       state.commodities.timber.stock += amt;
+      state.commodities.firewood.stock += (hasPerk(state, 'charcoal_burning') ? 2.1 : 1.2) * eff * lvlMult;
+      if (hasPerk(state, 'trapping')) {
+        state.commodities.meat.stock += 0.55 * eff;
+        state.commodities.leather.stock += 0.3 * eff;
+      }
       if (work) work.seasonalRevenue += amt * state.commodities.timber.price * 0.4;
     } else if (v.job === 'Miner') {
-      const stoneMult = getTalentBonus(v, 'stoneborn') * lvlMult;
+      const deepMult = hasPerk(state, 'deep_mining') ? 1.5 : 1;
+      const stoneMult = getTalentBonus(v, 'stoneborn') * deepMult * lvlMult;
       state.commodities.stone.stock += 1.0 * eff * stoneMult;
-      state.commodities.iron.stock += 0.35 * eff * stoneMult;
+      state.commodities.iron.stock += 0.38 * eff * stoneMult;
     } else if (v.job === 'Baker') {
       if (state.commodities.grain.stock >= 1.5) {
         state.commodities.grain.stock -= 1.5;
@@ -1156,30 +1327,37 @@ function processNewDay(state: WorldState) {
         state.commodities.iron.stock -= 0.4;
         const earn = 3.2 * eff * lvlMult;
         state.treasury += earn * 0.35;
+        state.regionalWealth = (state.regionalWealth ?? 85) + earn * 0.4;
         if (work) work.seasonalRevenue += earn;
       }
     } else if (v.job === 'Merchant') {
       const earn = 2.8 * eff * (1 + state.taxes.marketTariff * 0.015) * getTalentBonus(v, 'silver_tongue') * (hasGuildhall ? 1.35 : 1) * lvlMult;
-      state.treasury += earn * 0.45;
-      state.seasonalTaxRevenue += earn * 0.45;
+      state.treasury += earn * 0.4;
+      state.regionalWealth = (state.regionalWealth ?? 85) + earn * 0.55;
+      state.seasonalTaxRevenue += earn * 0.4;
       if (work) work.seasonalRevenue += earn;
     } else if (v.job === 'Tavernkeeper') {
       if (state.commodities.grain.stock >= 0.5) {
         state.commodities.grain.stock -= 0.5;
-        state.commodities.ale.stock += 1.1 * eff * getTalentBonus(v, 'hearth_keeper') * lvlMult;
+        state.commodities.ale.stock += 1.15 * eff * getTalentBonus(v, 'hearth_keeper') * lvlMult;
       }
       if (work) work.seasonalRevenue += 2.4 * eff * lvlMult;
     } else if (v.job === 'Apothecary') {
       state.commodities.herbs.stock += 0.8 * eff * getTalentBonus(v, 'healers_touch') * lvlMult;
     } else if (v.job === 'Weaver') {
-      state.commodities.wool.stock += 0.5 * eff * lvlMult;
-      if (state.commodities.wool.stock >= 0.8) {
+      state.commodities.wool.stock += 0.45 * eff * lvlMult;
+      if (state.commodities.leather.stock >= 0.6) {
+        state.commodities.leather.stock -= 0.6;
+        state.commodities.cloth.stock += 0.75 * eff * lvlMult;
+      } else if (state.commodities.wool.stock >= 0.8) {
         state.commodities.wool.stock -= 0.6;
         state.commodities.cloth.stock += 0.7 * eff * lvlMult;
       }
     } else if (v.job === 'Scholar') {
       const leadMult = getTalentBonus(v, 'natural_leader') * lvlMult;
+      const infMult = hasPerk(state, 'burgh_tithes') ? 1.3 : 1;
       state.prestige = clamp(state.prestige + 0.55 * eff * leadMult, 0, 1000);
+      state.influence = (state.influence ?? 60) + 1.4 * eff * leadMult * infMult;
       state.unrest = clamp(state.unrest - 0.38 * eff * leadMult, 0, 100);
     } else if (v.job === 'Builder') {
       state.prestige = clamp(state.prestige + 0.15, 0, 1000);
@@ -1194,9 +1372,77 @@ function processNewDay(state: WorldState) {
     }
   }
 
-  // Guildhall civic prestige drift
+  // Sheep Pasture & Flock passive wool + fertilization
+  const sheepCount = state.livestock?.sheep ?? 0;
+  if (sheepCount > 0) {
+    state.commodities.wool.stock += sheepCount * (hasSheepFarm ? 0.42 : 0.2);
+    if (hasPerk(state, 'fertilization')) {
+      state.soilMoisture = clamp(state.soilMoisture + 2.5, 10, 100);
+    }
+    if (hasSheepFarm && state.day === 5 && sheepCount < 14 && Math.random() < 0.6) {
+      state.livestock = { ...(state.livestock ?? { oxen: 1, sheep: 2, horses: 0 }), sheep: sheepCount + 1 };
+      addChronicle(state, 'economy', 'A new lamb was born at the Sheep Farm (+1 Sheep).');
+    }
+  }
+
+  // Permanent Trade Routes at Trading Post
+  if (hasTradingPost && state.tradeRoutes) {
+    const routeBoost = hasPerk(state, 'trade_logistics') ? 1.3 : 1;
+    const horseMult = 1 + (state.livestock?.horses ?? 0) * 0.2;
+    for (const tr of state.tradeRoutes) {
+      if (!tr.unlocked) continue;
+      const vol = tr.dailyVolume * horseMult;
+      if (tr.mode === 'export') {
+        if (state.commodities[tr.commodity].stock >= vol) {
+          state.commodities[tr.commodity].stock -= vol;
+          const earned = vol * tr.unitPrice * routeBoost;
+          state.regionalWealth = (state.regionalWealth ?? 85) + earned;
+          state.treasury += earned * 0.25;
+        }
+      } else {
+        const cost = vol * tr.unitPrice;
+        if ((state.regionalWealth ?? 0) >= cost) {
+          state.regionalWealth = (state.regionalWealth ?? 0) - cost;
+          state.commodities[tr.commodity].stock += vol;
+        }
+      }
+    }
+  }
+
+  // Burgage Backyard Extensions & Lv.2/3 Passive Regional Wealth
+  const guildMult = (hasPerk(state, 'guild_charter') ? 2 : 1) * (hasPolicy(state, 'guild_exemption') ? 1.5 : 1);
+  const titheMult = hasPerk(state, 'burgh_tithes') ? 1.3 : 1;
+  for (const b of state.buildings) {
+    if (!b.built || b.type !== 'cottage') continue;
+    // Lv.2+ burgage plots generate passive regional wealth
+    if (b.level >= 2) {
+      state.regionalWealth = (state.regionalWealth ?? 85) + (b.level === 3 ? 3.2 : 1.6) * titheMult;
+    }
+    const ext = b.burgageExtension ?? 'none';
+    if (ext === 'vegetables' && state.season !== 'Winter') {
+      state.commodities.grain.stock += 0.65 * orchardBonus;
+      state.commodities.berries.stock += 0.45 * orchardBonus;
+    } else if (ext === 'chickens') {
+      state.commodities.meat.stock += 0.55;
+    } else if (ext === 'goats') {
+      state.commodities.leather.stock += 0.45;
+      state.commodities.wool.stock += 0.35;
+    } else if (ext === 'cobbler' && state.commodities.leather.stock >= 0.5) {
+      state.commodities.leather.stock -= 0.5;
+      state.regionalWealth = (state.regionalWealth ?? 85) + 4.5 * guildMult;
+    } else if (ext === 'brewer' && state.commodities.grain.stock >= 0.6) {
+      state.commodities.grain.stock -= 0.6;
+      state.commodities.ale.stock += 0.85;
+      state.regionalWealth = (state.regionalWealth ?? 85) + 3.0 * guildMult;
+    }
+  }
+
+  // Guildhall & Church Influence / Prestige drift
   if (hasGuildhall) {
     state.prestige = clamp(state.prestige + 0.8, 0, 1000);
+  }
+  if (hasChapel) {
+    state.influence = (state.influence ?? 60) + (hasPerk(state, 'burgh_tithes') ? 2.6 : 1.8);
   }
 
   // Natural Leader aura gently steadies morale & loyalty
@@ -1205,17 +1451,25 @@ function processNewDay(state: WorldState) {
   // Daily food consumption & real-life needs
   const taxStress = Math.max(0, (state.taxes.landTax - 12) * 0.4 + (state.taxes.hearthTax - 4) * 0.8);
   const coldStress = state.season === 'Winter' && !hasWeaver ? 4.5 : state.weather === 'Storm' ? 3 : 0;
+  const fastingMult = hasPolicy(state, 'strict_fasting') ? 0.75 : 1;
+  const fuelEfficiency = hasPerk(state, 'charcoal_burning') ? 0.5 : 1;
 
   for (const v of living) {
-    // Eating (granary lowers food spoilage/waste)
+    // Eating (granary lowers food spoilage/waste; diversified diet across Bread, Meat, Fish, Berries, Grain)
     const granarySave = hasGranary ? 0.82 : 1;
-    const needFood = (v.lifeStage === 'Child' ? 0.55 : 0.88) * rationMult * granarySave;
+    const needFood = (v.lifeStage === 'Child' ? 0.55 : 0.88) * rationMult * granarySave * fastingMult;
     if (state.commodities.bread.stock >= needFood) {
       state.commodities.bread.stock -= needFood;
+      v.hunger = clamp(v.hunger + 16 * rationMult, 0, 100);
+    } else if ((state.commodities.meat?.stock ?? 0) >= needFood) {
+      state.commodities.meat.stock -= needFood;
       v.hunger = clamp(v.hunger + 16 * rationMult, 0, 100);
     } else if (state.commodities.fish.stock >= needFood) {
       state.commodities.fish.stock -= needFood;
       v.hunger = clamp(v.hunger + 14 * rationMult, 0, 100);
+    } else if ((state.commodities.berries?.stock ?? 0) >= needFood) {
+      state.commodities.berries.stock -= needFood;
+      v.hunger = clamp(v.hunger + 12 * rationMult, 0, 100);
     } else if (state.commodities.grain.stock >= needFood) {
       state.commodities.grain.stock -= needFood;
       v.hunger = clamp(v.hunger + 9 * rationMult, 0, 100);
@@ -1226,9 +1480,18 @@ function processNewDay(state: WorldState) {
       v.loyalty = clamp(v.loyalty + 0.35, 0, 100);
     }
 
-    // Winter firewood heating
-    if (state.season === 'Winter' && state.commodities.timber.stock >= 0.25) {
-      state.commodities.timber.stock -= 0.25;
+    // Household Firewood heating (falls back to raw Timber if Firewood runs out)
+    const heatCost = (state.season === 'Winter' ? 0.36 : 0.14) * fuelEfficiency;
+    if ((state.commodities.firewood?.stock ?? 0) >= heatCost) {
+      state.commodities.firewood.stock -= heatCost;
+    } else if (state.season === 'Winter' && state.commodities.timber.stock >= heatCost) {
+      state.commodities.timber.stock -= heatCost;
+    }
+
+    // Extra Ale Hearth Subsidy relief
+    if (hasPolicy(state, 'ale_subsidy') && state.commodities.ale.stock >= 0.12) {
+      state.commodities.ale.stock -= 0.12;
+      v.stress = clamp(v.stress - 2.2, 0, 100);
     }
 
     // Stress management
@@ -1328,12 +1591,98 @@ function processNewDay(state: WorldState) {
     }
   }
 
-  // Update unrest
+  // Update unrest & Manor Lords Approval
   const morale = getVillageMorale(state);
   const targetUnrest = clamp(100 - morale - (hasChapel ? 8 : 0) + (state.loans.some((l) => l.missedPayments > 0) ? 16 : 0), 0, 100);
   state.unrest = clamp(state.unrest + (targetUnrest - state.unrest) * 0.14, 0, 100);
+  state.approval = computeApproval(state);
 
-  // Maybe trigger bandit/wolf raid
+  // Manor Lords Immigration (Day 5 & Day 10 when Approval >= 50% & housing space available)
+  if ((state.day === 5 || state.day === 10) && (state.approval ?? 50) >= 50) {
+    const cap = getHousingCapacity(state);
+    const curLiving = getLivingVillagers(state);
+    if (curLiving.length < cap) {
+      const home = state.buildings.find((b) => b.built && b.type === 'cottage') ?? state.buildings[0];
+      const immigrant = createVillager({
+        surname: pick(HOUSE_SURNAMES),
+        sex: Math.random() < 0.5 ? 'Male' : 'Female',
+        age: 19 + Math.floor(Math.random() * 14),
+        year: state.year,
+        job: 'Unassigned',
+        homeId: home.id,
+        x: 520,
+        y: 465,
+        loyalty: 72,
+        lastMemory: `Immigrated to Aldervale drawn by ${state.approval}% Settlement Approval.`,
+      });
+      state.villagers.push(immigrant);
+      assignDailyTarget(state, immigrant);
+      spawnFloatingText(state, immigrant.x, immigrant.y - 28, `${immigrant.name} Settled!`, '#a3e635');
+      addChronicle(state, 'lineage', `Settler ${immigrant.name} ${immigrant.surname} moved into Aldervale thanks to ${state.approval}% Approval!`);
+    }
+  } else if (state.day === 7 && (state.approval ?? 50) < 24 && getLivingVillagers(state).length > 5) {
+    const candidate = getLivingVillagers(state).find((v) => v.lifeStage === 'Adult' && !v.spouseId && v.job !== 'Guard');
+    if (candidate) {
+      handleVillagerDeath(state, candidate, 'Left due to low Approval');
+    }
+  }
+
+  // Settlement Level Up & Development Point Award
+  const burgageCount = state.buildings.filter((b) => b.built && b.type === 'cottage').length;
+  const upgradedBurgages = state.buildings.filter((b) => b.built && b.type === 'cottage' && b.level >= 2).length;
+  const lv3Burgages = state.buildings.filter((b) => b.built && b.type === 'cottage' && b.level >= 3).length;
+  const computedLevel = clamp(
+    1 +
+      (burgageCount >= 3 ? 1 : 0) +
+      (upgradedBurgages >= 1 && state.buildings.filter((b) => b.built).length >= 13 ? 1 : 0) +
+      (upgradedBurgages >= 3 ? 1 : 0) +
+      (lv3Burgages >= 1 ? 1 : 0) +
+      (lv3Burgages >= 3 ? 1 : 0),
+    1,
+    SETTLEMENT_LEVEL_NAMES.length
+  );
+  if (computedLevel > (state.settlementLevel ?? 1)) {
+    const gained = computedLevel - (state.settlementLevel ?? 1);
+    state.settlementLevel = computedLevel;
+    state.devPoints = (state.devPoints ?? 0) + gained;
+    const tierName = SETTLEMENT_LEVEL_NAMES[computedLevel - 1] ?? `Tier ${computedLevel}`;
+    addChronicle(state, 'story', `Settlement grew to ${tierName}! Earned +${gained} Development Point.`);
+    soundEngine.playBell();
+  }
+
+  // Bandit Camp Raid Timers
+  if (state.banditCamps && state.banditCamps.length > 0 && state.raiders.length === 0) {
+    for (const camp of state.banditCamps) {
+      camp.daysUntilRaid = Math.max(0, camp.daysUntilRaid - 1);
+      if (camp.daysUntilRaid <= 0) {
+        camp.daysUntilRaid = 18;
+        const count = Math.min(5, Math.max(2, Math.round(camp.strength / 10)));
+        for (let i = 0; i < count; i++) {
+          state.raiders.push({
+            id: uid('raid'),
+            name: `Raider of ${camp.name.split(' ')[0]}`,
+            kind: 'Bandit',
+            x: i % 2 === 0 ? 45 : 1435,
+            y: 395 + Math.random() * 130,
+            hp: 62 + state.year * 4,
+            maxHp: 62 + state.year * 4,
+            damage: 9 + Math.floor(state.year * 0.6),
+            speed: 44,
+            attackCooldown: 0,
+            hitFlash: 0,
+            walkPhase: Math.random() * 6,
+          });
+        }
+        state.raidWarningTimer = 10;
+        state.raidBannerText = `${camp.name} launched a raid (${count} brigands)!`;
+        addChronicle(state, 'combat', state.raidBannerText);
+        soundEngine.playHorn();
+        break;
+      }
+    }
+  }
+
+  // Maybe trigger minor wild wolf raid
   maybeTriggerRaid(state);
 
   // Advance season
@@ -1378,12 +1727,13 @@ function processNewSeason(state: WorldState) {
     processNewYear(state);
   }
 
-  // Seasonal taxes collected
+  // Seasonal taxes collected (scaled by Craftsman Exemption policy if active)
   const living = getLivingVillagers(state);
   const workers = living.filter((v) => v.lifeStage !== 'Child');
   const cottages = state.buildings.filter((b) => b.built && b.type === 'cottage').length;
+  const tariffPolicyMult = hasPolicy(state, 'guild_exemption') ? 0.8 : 1;
   const landRev = Math.round(workers.length * (state.taxes.landTax * 0.48));
-  const tariffRev = Math.round((state.buildings.filter((b) => b.built && (b.type === 'market' || b.type === 'bakery' || b.type === 'tavern')).length * 10 + 8) * (state.taxes.marketTariff / 10));
+  const tariffRev = Math.round((state.buildings.filter((b) => b.built && (b.type === 'market' || b.type === 'bakery' || b.type === 'tavern')).length * 10 + 8) * (state.taxes.marketTariff / 10) * tariffPolicyMult);
   const hearthRev = cottages * state.taxes.hearthTax;
   const totalTax = landRev + tariffRev + hearthRev;
   state.treasury += totalTax;
@@ -1724,6 +2074,8 @@ export function tickSimulation(state: WorldState, rawDt: number) {
   }
 
   // Real-time noticeable farming lifecycle: Plowing -> Seeding -> Growing -> Ripening -> Harvesting
+  const oxenCount = state.livestock?.oxen ?? 0;
+  const plowSpeedMult = hasPerk(state, 'heavy_plow') ? 1 + Math.min(3, oxenCount) * 0.25 + 0.15 : 1;
   if (state.season !== 'Winter') {
     for (const b of state.buildings) {
       if (!b.built || b.type !== 'farm') continue;
@@ -1731,12 +2083,12 @@ export function tickSimulation(state: WorldState, rawDt: number) {
         (v) => v.job === 'Farmer' && Math.hypot(v.x - b.x, v.y - b.y) < 125
       );
       const workerBoost = 1 + nearbyFarmers.length * 0.95;
-      const cycleRate = (0.0115 * workerBoost * (1 + (b.level - 1) * 0.25)) * simDt;
+      const cycleRate = (0.0115 * workerBoost * plowSpeedMult * (1 + (b.level - 1) * 0.25)) * simDt;
       const prevStage = b.farmStage ?? getFarmStageFromGrowth(b.cropGrowth ?? 0, state.season);
       b.cropGrowth = (b.cropGrowth ?? 0) + cycleRate;
 
       if (b.cropGrowth >= 1.0) {
-        const harvestYield = Math.round(14 + b.level * 5 + nearbyFarmers.length * 3);
+        const harvestYield = Math.round((14 + b.level * 5 + nearbyFarmers.length * 3) * (hasPerk(state, 'fertilization') ? 1.25 : 1));
         state.commodities.grain.stock += harvestYield;
         b.cropGrowth = 0;
         b.farmStage = 'plowing';
@@ -1762,8 +2114,10 @@ export function tickSimulation(state: WorldState, rawDt: number) {
     }
   }
 
-  // Advance active building construction sites with physical workers & baseline crew
+  // Advance active building construction sites with physical workers, oxen hauling & baseline crew
   const hasBuilderYard = state.buildings.some((b) => b.built && b.type === 'builder_yard');
+  const hasHitchingPost = state.buildings.some((b) => b.built && b.type === 'hitching_post');
+  const oxHaulMult = 1 + Math.min(3, oxenCount) * (hasHitchingPost ? 0.3 : 0.16);
   const toolBuildMult = (state.craftedTools ?? 0) > 0 ? 1.25 : 1;
   for (const b of state.buildings) {
     if (b.built) continue;
@@ -1783,7 +2137,7 @@ export function tickSimulation(state: WorldState, rawDt: number) {
         }
       }
     }
-    const progressRate = siteWork * (hasBuilderYard ? 1.35 : 1) * toolBuildMult * 2.1;
+    const progressRate = siteWork * (hasBuilderYard ? 1.35 : 1) * oxHaulMult * toolBuildMult * 2.1;
     b.buildProgress = Math.min(100, b.buildProgress + progressRate * simDt);
     if (b.buildProgress >= 100) {
       b.built = true;
@@ -2002,6 +2356,18 @@ export function rushBuilding(state: WorldState, buildingId: string): { ok: boole
 export function upgradeBuilding(state: WorldState, buildingId: string): { ok: boolean; reason?: string } {
   const b = state.buildings.find((x) => x.id === buildingId);
   if (!b || !b.built || b.level >= 3) return { ok: false, reason: 'Cannot upgrade further.' };
+
+  // Manor Lords Burgage Plot requirement check
+  if (b.type === 'cottage') {
+    const mf = getMarketFulfillment(state);
+    if (b.level === 1 && (mf.foodVariety < 2 || !mf.hasFirewood)) {
+      return { ok: false, reason: 'Burgage Lv.2 needs 2+ Food varieties & Firewood.' };
+    }
+    if (b.level === 2 && (mf.foodVariety < 3 || !mf.hasFirewood || !mf.hasClothing || !mf.hasChapel)) {
+      return { ok: false, reason: 'Burgage Lv.3 needs 3+ Foods, Firewood, Cloth & Church.' };
+    }
+  }
+
   const bp = BUILDING_BLUEPRINTS[b.type];
   const goldCost = Math.round((bp.costGold || 60) * 0.75 * b.level);
   const timberCost = Math.round((bp.costTimber || 14) * 0.65 * b.level);
@@ -2015,6 +2381,10 @@ export function upgradeBuilding(state: WorldState, buildingId: string): { ok: bo
   b.level++;
   if (b.capacity > 0) b.capacity += 2;
   b.workerSlots += 1;
+  if (b.type === 'cottage') {
+    state.regionalWealth = (state.regionalWealth ?? 85) + 18 * b.level;
+    state.approval = computeApproval(state);
+  }
   state.prestige = clamp(state.prestige + 16, 0, 1000);
   spawnParticles(state, b.x, b.y, 'dust', 14, '#f5d78e');
   spawnFloatingText(state, b.x, b.y - 46, `${b.name} Lv.${b.level}!`, '#f5d78e');
@@ -2040,7 +2410,8 @@ export function craftRecipe(state: WorldState, recipeId: string): { ok: boolean;
     state.commodities[k].stock -= qty;
   }
   for (const [k, qty] of Object.entries(r.outputs) as [CommodityId, number][]) {
-    state.commodities[k].stock += qty;
+    const charcoalBonus = k === 'firewood' && hasPerk(state, 'charcoal_burning') ? 1.5 : 1;
+    state.commodities[k].stock += Math.round(qty * charcoalBonus);
   }
   if (r.toolsDelta) state.craftedTools = (state.craftedTools ?? 0) + r.toolsDelta;
   if (r.prestigeDelta) state.prestige = clamp(state.prestige + r.prestigeDelta, 0, 1000);
@@ -2437,4 +2808,186 @@ export function clearSavedGame() {
   } catch {
     // ignore
   }
+}
+
+// =========================================================================
+// MANOR LORDS PLAYER ACTIONS (Dev Perks, Policies, Burgage Plots, Militia, Camps)
+// =========================================================================
+
+export function unlockDevPerk(state: WorldState, perkId: DevPerkId): { ok: boolean; reason?: string } {
+  const def = DEV_PERKS.find((p) => p.id === perkId);
+  if (!def) return { ok: false, reason: 'Perk not found.' };
+  if (hasPerk(state, perkId)) return { ok: false, reason: 'Already unlocked.' };
+  if (def.requires && !hasPerk(state, def.requires)) {
+    const reqDef = DEV_PERKS.find((p) => p.id === def.requires);
+    return { ok: false, reason: `Unlock ${reqDef?.label ?? def.requires} first.` };
+  }
+  if ((state.devPoints ?? 0) < 1) return { ok: false, reason: 'Need 1 Development Point (grow settlement).' };
+  state.devPoints = (state.devPoints ?? 1) - 1;
+  state.unlockedPerks = [...(state.unlockedPerks ?? []), perkId];
+  state.prestige = clamp(state.prestige + 14, 0, 1000);
+  addChronicle(state, 'decree', `Adopted settlement development: ${def.label}.`);
+  soundEngine.playBell();
+  return { ok: true };
+}
+
+export function toggleManorPolicy(state: WorldState, policyId: PolicyId): { ok: boolean; reason?: string } {
+  const def = MANOR_POLICIES.find((p) => p.id === policyId);
+  if (!def) return { ok: false, reason: 'Policy not found.' };
+  const active = state.policies ?? [];
+  if (active.includes(policyId)) {
+    state.policies = active.filter((p) => p !== policyId);
+    addChronicle(state, 'decree', `Rescinded manor policy: ${def.label}.`);
+  } else {
+    state.policies = [...active, policyId];
+    addChronicle(state, 'decree', `Proclaimed manor policy: ${def.label}.`);
+  }
+  state.approval = computeApproval(state);
+  soundEngine.playSelect();
+  return { ok: true };
+}
+
+export function installBurgageExtension(
+  state: WorldState,
+  buildingId: string,
+  ext: BurgageExtension
+): { ok: boolean; reason?: string } {
+  const b = state.buildings.find((x) => x.id === buildingId);
+  if (!b || !b.built || b.type !== 'cottage') return { ok: false, reason: 'Select a built Burgage Plot.' };
+  if ((b.burgageExtension ?? 'none') === ext) return { ok: false, reason: 'Already installed.' };
+  if ((ext === 'cobbler' || ext === 'brewer') && b.level < 2) {
+    return { ok: false, reason: 'Artisan workshops require Burgage Lv.2+.' };
+  }
+  const def = BURGAGE_EXTENSION_DEFS[ext];
+  const wealth = state.regionalWealth ?? 0;
+  if (wealth < def.costWealth && state.treasury < def.costWealth) {
+    return { ok: false, reason: `Need ${def.costWealth} Regional Wealth (or Treasury).` };
+  }
+  if (state.commodities.timber.stock < def.costTimber) {
+    return { ok: false, reason: `Need ${def.costTimber} Timber.` };
+  }
+  if (wealth >= def.costWealth) state.regionalWealth = wealth - def.costWealth;
+  else state.treasury -= def.costWealth;
+  state.commodities.timber.stock -= def.costTimber;
+  b.burgageExtension = ext;
+  state.approval = computeApproval(state);
+  spawnParticles(state, b.x, b.y, 'dust', 10, '#d8c59d');
+  spawnFloatingText(state, b.x, b.y - 36, `${def.label} Added`, '#f5d78e');
+  addChronicle(state, 'decree', `Added ${def.label} to ${b.name}.`);
+  soundEngine.playBuild();
+  return { ok: true };
+}
+
+export function buyLivestock(
+  state: WorldState,
+  kind: 'oxen' | 'sheep' | 'horses'
+): { ok: boolean; reason?: string } {
+  const costs = { oxen: 28, sheep: 18, horses: 36 };
+  const labels = { oxen: 'Draft Ox', sheep: 'Wool Sheep', horses: 'Trade Horse' };
+  const cost = costs[kind];
+  if (state.treasury < cost) return { ok: false, reason: `Need ${cost} crowns.` };
+  state.treasury -= cost;
+  const cur = state.livestock ?? { oxen: 1, sheep: 2, horses: 0 };
+  state.livestock = { ...cur, [kind]: cur[kind] + 1 };
+  addChronicle(state, 'economy', `Purchased a ${labels[kind]} for ${cost}c.`);
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function unlockTradeRoute(state: WorldState, routeId: string): { ok: boolean; reason?: string } {
+  const route = state.tradeRoutes?.find((r) => r.id === routeId);
+  if (!route) return { ok: false, reason: 'Route not found.' };
+  if (route.unlocked) return { ok: false, reason: 'Route already established.' };
+  const cost = hasPerk(state, 'trade_logistics') ? Math.round(route.unlockCost * 0.5) : route.unlockCost;
+  if ((state.regionalWealth ?? 0) >= cost) {
+    state.regionalWealth = (state.regionalWealth ?? 0) - cost;
+  } else if (state.treasury >= cost) {
+    state.treasury -= cost;
+  } else {
+    return { ok: false, reason: `Need ${cost} Regional Wealth or Treasury.` };
+  }
+  route.unlocked = true;
+  addChronicle(state, 'economy', `Established permanent ${route.mode} route with ${route.town} (${state.commodities[route.commodity].label}).`);
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function taxRegionalWealth(state: WorldState): { ok: boolean; reason?: string } {
+  const rw = Math.round(state.regionalWealth ?? 0);
+  if (rw < 20) return { ok: false, reason: 'Need at least 20 Regional Wealth to tithe.' };
+  const cut = Math.round(rw * 0.35);
+  state.regionalWealth = rw - cut;
+  state.treasury += cut;
+  state.unrest = clamp(state.unrest + 5, 0, 100);
+  state.approval = computeApproval(state);
+  addChronicle(state, 'economy', `Collected ${cut}c manor tithe from settlement Regional Wealth.`);
+  soundEngine.playCoin();
+  return { ok: true };
+}
+
+export function setMilitiaStance(state: WorldState, stance: MilitiaStance) {
+  state.militiaStance = stance;
+  for (const v of getLivingVillagers(state)) {
+    if (v.job === 'Guard' || v.job === 'Mercenary') {
+      assignDailyTarget(state, v);
+    }
+  }
+  if (stance === 'rally') {
+    soundEngine.playHorn();
+    addChronicle(state, 'combat', 'Sounded the muster horn! Militia rallied to the town square.');
+  } else {
+    soundEngine.playSelect();
+  }
+}
+
+export function upgradeRetinueGear(state: WorldState): { ok: boolean; reason?: string } {
+  const tier = state.retinueTier ?? 1;
+  if (tier >= 3) return { ok: false, reason: 'Retinue already wears Royal Plate.' };
+  const goldCost = tier === 1 ? 65 : 110;
+  const ironCost = tier === 1 ? 6 : 12;
+  if (state.treasury < goldCost) return { ok: false, reason: `Need ${goldCost} crowns.` };
+  if (state.commodities.iron.stock < ironCost) return { ok: false, reason: `Need ${ironCost} Iron.` };
+  state.treasury -= goldCost;
+  state.commodities.iron.stock -= ironCost;
+  state.retinueTier = tier + 1;
+  state.prestige = clamp(state.prestige + 22, 0, 1000);
+  addChronicle(state, 'combat', `Outfitted Manor Retinue & Militia in Tier ${state.retinueTier} armor (+25% combat power).`);
+  soundEngine.playBuild();
+  return { ok: true };
+}
+
+export function raidBanditCamp(state: WorldState, campId: string): { ok: boolean; reason?: string } {
+  const idx = state.banditCamps?.findIndex((c) => c.id === campId) ?? -1;
+  if (idx === -1 || !state.banditCamps) return { ok: false, reason: 'Camp already cleared.' };
+  const camp = state.banditCamps[idx];
+  const { guards, mercenaries, totalPower } = getGuardCount(state);
+  if (guards + mercenaries < 2) {
+    return { ok: false, reason: 'Need at least 2 Guards or Mercenaries to march.' };
+  }
+  if (totalPower + 8 < camp.strength) {
+    return { ok: false, reason: `Militia Power (${totalPower}) too low vs Camp (${camp.strength}). Upgrade Retinue or enlist guards!` };
+  }
+  state.banditCamps.splice(idx, 1);
+  state.treasury += camp.lootGold;
+  state.regionalWealth = (state.regionalWealth ?? 85) + Math.round(camp.lootGold * 0.4);
+  state.influence = (state.influence ?? 60) + camp.influenceReward;
+  state.prestige = clamp(state.prestige + 24, 0, 1000);
+  state.raidsRepelled += 1;
+  addChronicle(
+    state,
+    'combat',
+    `Militia stormed ${camp.name}! Seized ${camp.lootGold}c loot and earned +${camp.influenceReward} Influence.`
+  );
+  soundEngine.playClash();
+  return { ok: true };
+}
+
+export function claimInfluenceHonor(state: WorldState): { ok: boolean; reason?: string } {
+  if ((state.influence ?? 0) < 100) return { ok: false, reason: 'Need 100 Lord Influence.' };
+  state.influence = (state.influence ?? 100) - 100;
+  state.prestige = clamp(state.prestige + 55, 0, 1000);
+  state.devPoints = (state.devPoints ?? 0) + 1;
+  addChronicle(state, 'story', 'Spent 100 Influence at the King’s Court to claim a Shire Charter Honor (+55 Prestige, +1 Dev Point).');
+  soundEngine.playBell();
+  return { ok: true };
 }
