@@ -125,4 +125,4 @@ Contributions, bug reports, and feature suggestions are welcome.
 
 ## License
 
-This project is open source. Add your preferred license (e.g., MIT) in a `LICENSE` file in the root directory.
+This project is open source and under MIT Licence. 
